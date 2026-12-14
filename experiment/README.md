@@ -9,7 +9,7 @@ Psychophysics experiment measuring the JND (just noticeable difference) for tact
 | Tactile display | Electroadhesion, 4V peak, 125 Hz carrier frequency |
 | Position sensor | Nexio NIB170BP infrared frame, ~100 Hz |
 | Interface | IR frame presents as virtual mouse via OS driver |
-| Force sensor | ATI Nano17 (FT05411) under the glass, ATI DAQ F/T box, NI PCI-6034E card; not used in trials yet |
+| Force sensor | ATI Nano17 (FT05411) under the glass, ATI DAQ F/T box, NI PCI-6034E card; recorded through a session with `force_sensor: true` |
 
 ## Experimental Design: Method of Constant Stimuli
 
@@ -118,6 +118,34 @@ touch events. The summary is also
 saved to `experiment/data/input_probe_<time>.json`. The answers decide whether
 recording a contact flag and sampling per report are worth adding.
 
+### Before the first real session: Haptuator cue check
+
+Only for sessions with `cue_enabled` (see *Top-edge cue (Haptuator)* below).
+Once per computer, in the experiment's Python: `pyserial` for the USB cable
+(the default), `bleak` for Bluetooth.
+
+```
+python -m pip install pyserial bleak
+```
+
+Put the program on the ESP32 first (`firmware/esp32_cue/README.md`), plug it in
+with the Type-C data cable, close any serial monitor, then:
+
+```
+python -m experiment.cue_link
+```
+
+It finds the ESP32 on USB and sends ten messages, half a second apart. The
+Haptuator should pulse once for each. It reports how many were written and how
+long the PC took to hand each one over. That is the PC side only: the delay to
+the pulse itself is measured with the oscilloscope, on the ESP32's GPIO 4 or the
+Haptuator signal against the EA signal.
+
+- `--port COM5` names the port, if it is not found by itself.
+- `--bluetooth` sends over Bluetooth instead, to `EA-CUE` (`--device` for
+  another name).
+- `--count` and `--interval-ms` change the defaults.
+
 ### Safety
 
 The output is switched off when a trial ends, when the session ends, when the
@@ -155,7 +183,8 @@ switch the generator's output off by hand.
 An ATI Nano17 force/torque sensor (serial FT05411, calibration SI-12-0.12)
 sits under the glass. ATI's DAQ F/T box turns its six strain gauges into six
 voltages, which the NI PCI-6034E card in the lab PC samples (device `Dev1`,
-inputs `ai0`-`ai5`, differential). The trial loop does not use it yet.
+inputs `ai0`-`ai5`, differential). A session can record it from start to end
+(see *Force sensor in a session*); the trial loop itself never reads it.
 
 - `force_daq.py`: the **force reader**, a process of its own that reads the
   card at 1 kHz, writes every sample (raw volts) to its own SQLite file and
@@ -163,8 +192,96 @@ inputs `ai0`-`ai5`, differential). The trial loop does not use it yet.
   `load_force(path)` reads a file back.
 - `ati_calibration.py`: reads the sensor's ATI calibration file (`.cal`) and
   turns six gauge voltages minus their zero into Fx, Fy, Fz (N) and Tx, Ty, Tz.
+- `force_session.py`: the force sensor during a session (start, hands-off
+  steps, a reader that stops, stop); used by `main.py`.
 
 Lab protocol for the stage 2 checks, step by step (in Turkish): [`force_lab_protocol.md`](force_lab_protocol.md).
+
+### Force sensor in a session
+
+Switch it on with `force_sensor: true` (in the panel: **Kuvvet sensörü**, tab
+*Donanım / İşleme*, next to the calibration file). The movement trace must be on
+as well (`record_main_trace: true`), because it is what lines the force data up
+with the finger; the config refuses the sensor without it. With the switch off a
+session runs exactly as before. The card settings stay in the config file:
+`force_device` (`Dev1`), `force_first_channel` (0: `ai0`-`ai5`), `force_terminal`
+(`diff`), `force_range_v` (10), and `force_zero_s` (3 s, the hands-off steps).
+`force_cal_file` (`FT05411.cal`) is relative to the repository root, or a full
+path. `force_fake: true` uses the fake source instead of the card, to try the
+flow on a computer without it.
+
+What changes in the session:
+
+- **Start.** While the session is set up, before *Ready to begin*, the screen
+  says *Starting the force sensor ...* and the reader process starts (a few
+  seconds on Windows). It reads the calibration file first. If either fails the
+  session does not start: the reason is on the screen and, in full, in the
+  console, and the program exits with code 1.
+- **Hands-off steps.** Right after the operator continues from the *Practice
+  trials* screen and from the *Main block* screen, the screen shows *Hands off
+  the screen* with a countdown of `force_zero_s` seconds. Make sure the
+  participant's hands are off the glass before pressing Space there. Escape
+  exits as on the other screens. Only the start and end of each step are noted;
+  the zero is computed afterwards from the quietest 0.5 s inside it.
+- **During the trials** nothing reads the sensor. Between trials the program
+  checks that the reader is still running. If it has stopped, the session goes
+  on: a warning is printed once and the trace notes it; the force data end there.
+- **End.** After the signal is switched off, the reader is stopped; it writes
+  its last samples and its summary is printed and noted in the trace.
+
+Files, next to the trace in `experiment/data/`:
+
+- `<session_id>_force.sqlite3`: every raw sample (six gauge volts, 1000 per
+  second) with times on `time.perf_counter`; no calibration is applied
+  (`force_daq.load_force` reads it back).
+- `<session_id>_trace.sqlite3` as before, plus `force_*` rows in
+  `trace_metadata` (JSON where not plain text): `force_file`, `force_cal_file`,
+  `force_card` (source, card settings, rate, the calibration's serial),
+  `force_hands_off` (`block`, `start_s`, `end_s` of each step),
+  `force_reader_summary` (samples, reads, clock offset, error) and, only if
+  something went wrong, `force_reader_problem` (when it was noticed, samples
+  so far, the error).
+
+**Clock.** The reader times its samples on the experiment's `time.perf_counter`
+(both processes read the same system clock; the reader measures and removes the
+small offset between them at start). The trace keeps every attempt's start on the same clock
+(`attempts.trial_start_s`, trace schema 4), so a cursor sample or event is at
+`trial_start_s + t_us / 1e6`, to the microsecond. The force samples' times come
+from a line through all reads of the card (`force_daq.fit_sample_times`), which
+the card's own clock and its drift fix to within half a millisecond over half an
+hour in the tests. What is left, the delays of the IR frame and of the force
+chain themselves, is what `analysis.force_sync` measures.
+
+### Checking a session: `analysis.force_sync`
+
+```
+python -m analysis.force_sync experiment/data/P01_<time>_trace.sqlite3 --out experiment/data/force_sync
+```
+
+It finds the force file and the `.cal` file from the trace (the `.cal` as
+configured, else by name in the repository root or next to the trace), takes
+the zero from the hands-off steps (each sample uses the latest step before it),
+turns the volts into forces through the calibration and nothing else, and uses
+the press force Fn = -Fz. Every difference is IR minus force, so a positive
+number means the IR frame is later.
+
+- **(a) Touch timing.** A press starts when Fn rises above 0.03 N and ends when
+  it falls below 0.015 N. Each `contact_down` / `contact_up` of the trace is
+  paired with the nearest press start / end within 0.3 s; it prints how many
+  paired, the median and the interquartile range.
+- **(b) Position.** While Fn > 0.1 N the torques give where the finger
+  presses, in the sensor's axes: x = Ty / Fn, y = -Tx / Fn (mm). These are
+  compared with the IR position of every finger-down cursor sample, shifted by
+  a lag from -150 to +150 ms; at each lag a similarity transform (rotation,
+  scale, shift, and a mirror if that fits better) is fitted. It prints the lag
+  with the smallest residual, that residual's RMS in mm (and the one at lag 0),
+  and the transform: the sensor's rotation against the screen, whether it is
+  mirrored, the scale (should be about 1) and where the sensor axis is on the
+  screen.
+
+With `--out` it also writes `<session>_force_sync.csv` (each contact event, its
+paired force time and the difference) and `<session>_force_sync.png` (the time
+differences, the residual over the lag, and both paths at the best lag).
 
 ### Force check
 
@@ -337,11 +454,13 @@ experiment/
 ├── stimulus.py          # Generator connection and the VISA write helpers
 ├── render_logic.py      # Pure render decisions: bars, the position rule, top-edge cue (no pygame, no VISA)
 ├── signal_scheduler.py  # The one thread that switches the output; watchdog; timing benchmark
+├── cue_link.py          # USB / Bluetooth link to the ESP32 that plays the top-edge cue; lab check
 ├── trial_render.py      # Per-trial glue: sample -> plan -> scheduler -> trace events
 ├── input_probe.py       # Rig check: position reports per second, and whether contact is reported
 ├── force_daq.py         # Force reader process: the NI card at 1 kHz, every sample to SQLite, newest in shared memory
 ├── ati_calibration.py   # ATI .cal file: gauge voltages to Fx, Fy, Fz, Tx, Ty, Tz
 ├── force_measure.py     # Force check on the console: zero, noise, live forces, drift
+├── force_session.py     # The force sensor during a session: start, hands-off steps, stop, facts in the trace
 ├── trial.py             # Single trial logic, per-pass logging
 ├── display.py           # Pygame UI and screen layout
 ├── data_logger.py       # CSV/JSON logging
@@ -355,7 +474,11 @@ analysis/
 ├── trace_movement.py    # Per-attempt finger animations (GIF/MP4)
 ├── exploration_maps/    # Visit-count and dwell-time maps per trial and per participant
 ├── exploration_timeline/ # Time-coloured finger paths and region-over-time strips per trial and session
-└── render_replay/       # Replays a recording through the position rule; edge errors in mm; top-edge cue sweep
+├── render_replay/       # Replays a recording through the position rule; edge errors in mm; top-edge cue sweep
+└── force_sync.py        # Force sensor vs IR frame: touch timing and position lag of a session
+
+firmware/
+└── esp32_cue/           # ESP32-C3 sketch: receives the top-edge cue over USB or Bluetooth, plays it on the Haptuator
 
 tests/                   # pytest: level generation, scheduling, psychometric-fit recovery
 ```
@@ -391,6 +514,14 @@ masking_noise: true       # continuous brown noise in the headphones for the who
 masking_noise_volume: 0.30
 
 blind_test_mode: false   # true -> hide bars, locate them by touch only (no visual)
+
+force_sensor: false       # true -> record the force sensor through the session (needs record_main_trace)
+force_cal_file: "FT05411.cal"  # relative to the repository root, or absolute
+force_device: "Dev1"      # the card settings: not in the panel
+force_first_channel: 0
+force_terminal: "diff"
+force_range_v: 10.0
+force_zero_s: 3.0         # each hands-off step, before practice and before the main block
 
 rng_seed: null           # null -> random, but the resolved seed is always logged
 participant_id: ""
@@ -486,6 +617,15 @@ way. `sample_stats` says which case applied
 column and still load; opening one for writing adds the newer columns in place.
 `analysis/exploration_maps` uses the column instead of its lift-off estimate
 whenever it is present.
+
+**Trial clock (trace schema 4).** Every `t_us` of an attempt (cursor samples and
+events) counts from the moment `run_trial` started, `trial_start`. Schema 4 keeps
+that moment as `attempts.trial_start_s`, on `time.perf_counter()`, so a sample's
+time on that clock is `trial_start_s + t_us / 1e6`. The force sensor's file uses
+the same clock, which is how the two line up (see *Force sensor in a session*).
+Older traces load as before, with `trial_start_s` empty. `trace_metadata` also
+holds session-level facts as key/value rows (the `force_*` keys, see *Force
+sensor in a session*).
 
 #### Per-trial animation (`analysis/trace_movement.py`)
 
@@ -655,12 +795,16 @@ hidden and the bottom line says `Finger lifted`. A deterministic
 can be evaluated before real participant traces are available. Pass
 `--no-demo` to hide that recording.
 
-#### Top-edge cue (offline only)
+#### Top-edge cue (Haptuator)
 
-A short vibration pulse when the finger crosses a bar's top edge, for a
-voice-coil actuator worn on the finger. So far only the decision exists
-(`TopEdgeCue` in `render_logic.py`). It is not wired into the trial loop, and
-the pulse pattern and the driver are not chosen yet. The rules:
+A short vibration pulse on the Haptuator Mark II when the finger crosses a
+bar's top edge, entering or leaving. The decision is `TopEdgeCue` in
+`render_logic.py`. With `cue_enabled` set, every trial runs it and sends each
+pulse as a text message (`ENTER_LEFT`, `EXIT_LEFT`, `ENTER_RIGHT`,
+`EXIT_RIGHT`) to an ESP32-C3, over the USB cable or over Bluetooth LE. The
+ESP32 plays the pattern on the Haptuator through a MAX98357A amplifier
+(`cue_link.py`, `firmware/esp32_cue/`). The pattern is set on the ESP32 and is still a
+placeholder. The rules:
 
 - **Detected, not predicted.** The crossing is found on the straight step
   between two samples, and the pulse fires at the sample that shows it. A pulse
@@ -689,6 +833,34 @@ the pulse pattern and the driver are not chosen yet. The rules:
 
 Defaults: `d` = 3 mm, `c` = 1 mm, `J` = 20 mm, and `min_interval` = 100 ms,
 which is a placeholder until the pulse pattern is chosen.
+
+**In a session.** The settings are:
+
+- `cue_enabled`: off by default;
+- `cue_connection`: `usb` (the default; the Type-C data cable, no Bluetooth
+  needed) or `bluetooth`;
+- `cue_port`: for USB, `auto` (the ESP32 is found by its USB vendor ID) or a
+  port name such as `COM5`. No other program, such as a serial monitor, may
+  have the port open;
+- `cue_device_name`: for Bluetooth, `EA-CUE`;
+- `cue_rearm_mm`, `cue_corner_mm`, `cue_jump_mm` and `cue_min_interval_ms`:
+  `d`, `c`, `J` and `min_interval`.
+
+All of them are on the supervisor form as well.
+
+At the start, the session connects to the ESP32 and waits up to 15 s for it.
+The start screen ends with `Cue: connected.` or `Cue: NOT connected!`. Without
+a link the session runs on with EA only, and the link keeps trying in the
+background. Sending never holds up the trial loop. A message is dropped
+rather than sent late if the link is down, or if it is still waiting 100 ms
+after the trial loop handed it over: a late pulse would be felt in the wrong
+place.
+
+The trace of each attempt gets:
+
+- a `cue_crossing` event for every top-edge crossing, with its outcome
+  (`pulse`, `disarmed`, `interval` or `jump`);
+- a `cue_sent` or `cue_failed` event for every message.
 
 ```
 python -m analysis.render_replay --pulses TRACE [TRACE ...] [--out DIR] [--rearm 2,3,5] [--corner 0,1,2,3]

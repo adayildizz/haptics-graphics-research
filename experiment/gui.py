@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+from dataclasses import replace
 from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Any, Iterable
@@ -34,7 +35,7 @@ DEFAULT_CONFIG_PATH = CONFIGS_DIR / "default.yaml"
 LAST_USED_PATH = CONFIGS_DIR / ".last_used.yaml"
 
 # (attribute, Turkish label, kind)
-# kind in {"float", "int", "optional_int", "bool", "mode", "hand", "seconds", "str"}
+# kind in {"float", "int", "optional_int", "bool", "mode", "hand", "cue_connection", "seconds", "str"}
 FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
     ("Katılımcı", [
         ("participant_id", "Katılımcı ID", "str"),
@@ -81,15 +82,29 @@ FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
         ("voltage_peak", "Tepe voltaj (Vpp)", "float"),
         ("ir_sample_hz_nominal", "IR frame örnekleme (Hz)", "float"),
         ("rng_seed", "RNG seed (boş = rastgele)", "optional_int"),
+        # Kart ayarları (force_device, force_first_channel, ...) panelde yok; config dosyasında kalır.
+        ("force_sensor", "Kuvvet sensörü", "bool"),
+        ("force_cal_file", "Kuvvet sensörü kalibrasyon dosyası", "str"),
     ]),
     ("Sinyal Zamanlaması", [
         ("signal_watchdog_ms", "Bekçi süresi (ms)", "float"),
+    ]),
+    ("Haptuatör (üst kenar)", [
+        ("cue_enabled", "Üst kenarda haptuatör darbesi", "bool"),
+        ("cue_connection", "ESP32 bağlantısı", "cue_connection"),
+        ("cue_port", "USB portu (auto = kendisi bulur)", "str"),
+        ("cue_device_name", "ESP32 Bluetooth adı", "str"),
+        ("cue_rearm_mm", "Yeniden kurulma mesafesi (mm)", "float"),
+        ("cue_corner_mm", "Köşe toleransı (mm)", "float"),
+        ("cue_jump_mm", "Sıçrama sınırı (mm)", "float"),
+        ("cue_min_interval_ms", "İki darbe arası en az (ms)", "float"),
     ]),
 ]
 
 # Yalnızca "mode" alanı geri açılırsa kullanılır (bkz. FIELD_GROUPS).
 MODE_CHOICES = ["constant_stimuli"]
 HAND_CHOICES = ["", "left", "right"]
+CUE_CONNECTION_CHOICES = ["usb", "bluetooth"]
 
 # "seconds" alanlarının spinbox sınırları. Panel sınırları; gerçek doğrulama
 # config.py'de (response_timeout_s > 0). Üst sınır, yanlışlıkla girilen bir
@@ -186,6 +201,21 @@ FIELD_HELP: dict[str, str] = {
     "oyalanma haritalarını data/exploration_maps altına kendiliğinden kaydeder.",
     "signal_watchdog_ms": "Ana döngüden bu süre boyunca plan gelmezse sinyal kapatılır ve trace'e "
     "signal_watchdog olayı yazılır.",
+    "cue_enabled": "Parmak bir çubuğun üst kenarını geçince (aşağı girerken ve yukarı çıkarken) ESP32'ye "
+    "mesaj gider ve haptuatör kısa bir darbe verir. Yan kenarlar darbe vermez. Oturum başında ESP32'ye "
+    "bağlanılır; başlangıç ekranı bağlantının kurulup kurulmadığını gösterir.",
+    "cue_connection": "usb: ESP32 lab PC'ye Type-C veri kablosuyla bağlı (Bluetooth gerekmez). bluetooth: "
+    "kablosuz; PC'de Bluetooth olmalı. ESP32 ikisini de her zaman dinler.",
+    "cue_port": "Yalnızca usb için. auto: ESP32'yi USB portları arasında kendisi bulur. Bulamazsa Aygıt "
+    "Yöneticisi'nde görünen portu yazın (ör. COM5). Deney sırasında Arduino seri monitörü kapalı olmalı.",
+    "cue_device_name": "Yalnızca bluetooth için: ESP32'nin Bluetooth'ta göründüğü ad (firmware/esp32_cue: EA-CUE).",
+    "cue_rearm_mm": "Darbe veren çubuk, parmak üst kenarından bu kadar uzaklaşana kadar yeniden darbe vermez. "
+    "Kenarda titreyen parmak art arda darbe üretmesin diye.",
+    "cue_corner_mm": "Üst kenar, çubuğun iki yanından bu kadar dışarı uzatılmış sayılır; köşeden çapraz geçiş "
+    "de darbe verir.",
+    "cue_jump_mm": "İki örnek arasındaki adım bundan uzunsa parmak kalkıp yeniden konmuş sayılır, geçiş sayılmaz.",
+    "cue_min_interval_ms": "İki darbe arasındaki en kısa süre (tek haptuatör var). ESP32'deki darbe deseni "
+    "bundan kısa olmalı.",
     "blind_test_mode": "Dokunulacak iki sütun tam ekran yüksekliğinde beyaz şeritlerle işaretlenir "
     "(konumlarını bulmak kör bir arama olmasın diye), ama şeritlerin içindeki gerçek yükseklik "
     "çubukları hiç çizilmez -- yükseklik test edilen şey olduğu için ekrandan okunamamalı, sadece "
@@ -199,6 +229,12 @@ FIELD_HELP: dict[str, str] = {
     "ir_sample_hz_nominal": "IR çerçevenin nominal örnekleme hızı; README'de belirtilen Nexio "
     "NIB170BP donanımının spesifikasyonu (~100 Hz), bir tasarım tercihi değil. Konumun sinyal "
     "kararlarına nasıl girdiği README'nin 'Rendering Method' bölümünde anlatılıyor.",
+    "force_sensor": "Açıksa ATI Nano17 kuvvet sensörü oturum boyunca ayrı bir süreçte 1 kHz'de okunur ve ham "
+    "gerilimler trace'in yanındaki <oturum>_force.sqlite3 dosyasına yazılır. Alıştırma ve ana bloktan önce "
+    "birkaç saniyelik bir 'eller ekrandan' adımı gelir (sıfır analizde bunlardan hesaplanır). Deneme döngüsü "
+    "sensörü okumaz. Hareket kaydı açık olmalı; kart ayarları config dosyasında.",
+    "force_cal_file": "Sensörün ATI kalibrasyon dosyası (.cal): depo köküne göre ya da tam yol. Kayıt ham volt "
+    "kalır, kalibrasyonu analiz uygular. Dosya okunamazsa oturum başlamaz.",
     "rng_seed": "Deneme sırasını karıştıran rastgele sayı üreteci tohumu. Boş bırakılırsa rastgele "
     "bir tohum seçilir; gerçekleşen tohum yine de tekrarlanabilirlik için config snapshot'ına "
     "kaydedilir.",
@@ -384,6 +420,11 @@ class LauncherApp:
             ttk.Combobox(parent, textvariable=var, values=HAND_CHOICES, state="readonly", width=22).grid(
                 row=row, column=1, sticky="w", pady=(6, 0)
             )
+        elif kind == "cue_connection":
+            var = tk.StringVar()
+            ttk.Combobox(parent, textvariable=var, values=CUE_CONNECTION_CHOICES, state="readonly", width=22).grid(
+                row=row, column=1, sticky="w", pady=(6, 0)
+            )
         elif kind == "seconds":
             var = tk.StringVar()
             # A spinbox so the limit can be nudged without retyping. ttk.Spinbox
@@ -414,6 +455,8 @@ class LauncherApp:
             )
 
     def _populate(self, cfg: ExperimentConfig) -> None:
+        # Fields the panel does not show (the force sensor's card settings) keep this config's values on Apply.
+        self._loaded_cfg = cfg
         data = config_to_dict(cfg)
         for attr, var in self.vars.items():
             value = data.get(attr)
@@ -434,7 +477,7 @@ class LauncherApp:
             raw = var.get()
             if kind == "bool":
                 kwargs[attr] = bool(raw)
-            elif kind in ("str", "mode", "hand"):
+            elif kind in ("str", "mode", "hand", "cue_connection"):
                 kwargs[attr] = str(raw).strip()
             elif kind == "optional_int":
                 text = str(raw).strip()
@@ -451,7 +494,7 @@ class LauncherApp:
                         f"{SECONDS_MIN:g}-{SECONDS_MAX:g} saniye aralığında olmalı"
                     )
                 kwargs[attr] = seconds
-        return ExperimentConfig(**kwargs)
+        return replace(self._loaded_cfg, **kwargs)
 
     def _on_apply(self) -> None:
         self.replay_tab.deactivate()

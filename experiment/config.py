@@ -37,6 +37,10 @@ IR_FRAME_HEIGHT_MM = 187.0
 IR_FRAME_SCREEN_WIDTH_PX = 1920
 IR_FRAME_SCREEN_HEIGHT_PX = 1080
 
+# Force sensor card: the terminal configurations force_daq.NidaqmxForceSource knows.
+FORCE_TERMINALS = ("diff", "rse", "nrse", "default")
+FORCE_QUIET_WINDOW_S = 0.5  # the zero comes from the quietest stretch this long (force_measure.QUIET_WINDOW_S)
+
 # Physical touch surface placement inside the IR frame.
 HAPTIC_SURFACE_WIDTH_MM = 194.0
 HAPTIC_SURFACE_HEIGHT_MM = 145.0
@@ -90,10 +94,30 @@ class ExperimentConfig:
     # Rendering (README: Rendering Method)
     signal_watchdog_ms: float = 100.0
 
+    # Haptuator top-edge cue, sent to the ESP32 (README: Top-edge cue; firmware/esp32_cue)
+    cue_enabled: bool = False
+    cue_connection: str = "usb"  # "usb" (the cable) | "bluetooth"
+    cue_port: str = "auto"  # USB: the serial port, e.g. "COM5", or "auto" to find the ESP32
+    cue_device_name: str = "EA-CUE"  # Bluetooth: the ESP32's name
+    cue_rearm_mm: float = 3.0
+    cue_corner_mm: float = 1.0
+    cue_jump_mm: float = 20.0
+    cue_min_interval_ms: float = 100.0
+
     # Hardware
     carrier_freq_hz: float = 125.0
     voltage_peak: float = 4.0
     ir_sample_hz_nominal: float = 100.0
+
+    # Force sensor (README: Force sensor in a session). Off: the session runs exactly as without it.
+    force_sensor: bool = False
+    force_cal_file: str = "FT05411.cal"  # the sensor's ATI calibration; relative to the repository root, or absolute
+    force_device: str = "Dev1"  # the NI card, as NI MAX names it
+    force_first_channel: int = 0  # the six gauges are wired to ai<first> .. ai<first + 5>
+    force_terminal: str = "diff"  # one of FORCE_TERMINALS
+    force_range_v: float = 10.0  # input range, +- volts
+    force_zero_s: float = 3.0  # length of each hands-off step (before practice, before the main block)
+    force_fake: bool = False  # the fake source instead of the card: tests, or trying the flow without the card
 
     # Bookkeeping
     rng_seed: int | None = None
@@ -133,6 +157,32 @@ class ExperimentConfig:
             raise ValueError("masking_noise_volume must be between 0 and 1")
         if self.signal_watchdog_ms <= 0:
             raise ValueError("signal_watchdog_ms must be > 0")
+        if self.force_sensor and not self.record_main_trace:
+            raise ValueError(
+                "force_sensor needs record_main_trace: true; the trace is what lines the force data up with the finger"
+            )
+        if self.force_terminal not in FORCE_TERMINALS:
+            raise ValueError(f"force_terminal must be one of {FORCE_TERMINALS}, got {self.force_terminal!r}")
+        if self.force_first_channel < 0:
+            raise ValueError("force_first_channel must be >= 0")
+        if self.force_range_v <= 0:
+            raise ValueError("force_range_v must be > 0")
+        if self.force_zero_s < FORCE_QUIET_WINDOW_S:
+            raise ValueError(
+                f"force_zero_s must be at least {FORCE_QUIET_WINDOW_S:g} s, the quiet stretch the zero is taken from"
+            )
+        if self.cue_connection not in ("usb", "bluetooth"):
+            raise ValueError("cue_connection must be 'usb' or 'bluetooth'")
+        if self.cue_enabled and self.cue_connection == "usb" and not self.cue_port.strip():
+            raise ValueError("cue_port must not be empty for a USB cue: a port name such as COM5, or 'auto'")
+        if self.cue_enabled and self.cue_connection == "bluetooth" and not self.cue_device_name.strip():
+            raise ValueError("cue_device_name must not be empty for a Bluetooth cue")
+        if self.cue_rearm_mm < 0 or self.cue_corner_mm < 0:
+            raise ValueError("cue_rearm_mm and cue_corner_mm must be >= 0")
+        if self.cue_jump_mm <= 0:
+            raise ValueError("cue_jump_mm must be > 0")
+        if self.cue_min_interval_ms <= 0:
+            raise ValueError("cue_min_interval_ms must be > 0: there is one Haptuator, one pulse at a time")
         if self.dominant_hand not in ("", "left", "right"):
             raise ValueError("dominant_hand must be 'left', 'right', or empty")
         if self.mode == "staircase_pilot":
