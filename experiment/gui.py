@@ -99,6 +99,11 @@ FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
         ("cue_corner_mm", "Köşe toleransı (mm)", "float"),
         ("cue_jump_mm", "Sıçrama sınırı (mm)", "float"),
         ("cue_min_interval_ms", "İki darbe arası en az (ms)", "float"),
+        ("cue_frequency_hz", "Darbe frekansı (Hz)", "float"),
+        ("cue_pulse_count", "Darbe sayısı", "int"),
+        ("cue_pulse_ms", "Her darbenin süresi (ms)", "float"),
+        ("cue_gap_ms", "Darbeler arası boşluk (ms)", "float"),
+        ("cue_amplitude", "Genlik (tam ölçeğin oranı)", "float"),
     ]),
 ]
 
@@ -220,8 +225,21 @@ FIELD_HELP: dict[str, str] = {
     "cue_corner_mm": "Üst kenar, çubuğun iki yanından bu kadar dışarı uzatılmış sayılır; köşeden çapraz geçiş "
     "de darbe verir.",
     "cue_jump_mm": "İki örnek arasındaki adım bundan uzunsa parmak kalkıp yeniden konmuş sayılır, geçiş sayılmaz.",
-    "cue_min_interval_ms": "İki darbe arasındaki en kısa süre (tek haptuatör var). ESP32'deki darbe deseni "
-    "bundan kısa olmalı.",
+    "cue_min_interval_ms": "İki darbe arasındaki en kısa süre (tek haptuatör var). Aşağıdaki darbe deseninin "
+    "tamamı bundan kısa olmalı.",
+    "cue_frequency_hz": "Darbenin içindeki titreşimin frekansı: 90-1000 Hz (haptuatörün çalışma aralığı); yaklaşık "
+    "500 Hz'in üstünde kulakla duyulur. Bu ve alttaki dört ayar darbe desenidir: oturum başında, her bağlanışta "
+    "ESP32'ye PATTERN satırıyla gönderilir; başlangıç ekranı ESP32'nin onaylayıp onaylamadığını gösterir (eski "
+    "firmware onaylamaz ve kendi desenini çalar). Değerler yer tutucu, henüz karar verilmedi. Desenleri hissederek "
+    "denemek için: python -m experiment.cue_link try",
+    "cue_pulse_count": "Her geçişte çalınan darbe sayısı: 1-4. 1 ise darbeler arası boşluk kullanılmaz.",
+    "cue_pulse_ms": "Her darbenin süresi: 10-100 ms. Her darbe 5 ms yumuşak başlar ve 5 ms yumuşak biter "
+    "(tıklamasın diye); ikisi de sığmalı.",
+    "cue_gap_ms": "İki darbe arasındaki sessizlik: 0-100 ms. Desenin tamamı (darbe sayısı x darbe süresi + "
+    "(darbe sayısı - 1) x boşluk) 'İki darbe arası en az (ms)' değerinden kısa olmalı ve 250 ms'yi geçemez.",
+    "cue_amplitude": "Amplifikatörün tam ölçeğinin oranı: 0'dan büyük, en çok 0.2. Haptuatörün üstündeki gerilim "
+    "osiloskopla ölçülüp 3.0 V'un altında kaldığı görülene kadar 0.2 sınırı kalkmaz (firmware'de de aynı sınır "
+    "var).",
     "blind_test_mode": "Dokunulacak iki sütun tam ekran yüksekliğinde beyaz şeritlerle işaretlenir "
     "(konumlarını bulmak kör bir arama olmasın diye), ama şeritlerin içindeki gerçek yükseklik "
     "çubukları hiç çizilmez -- yükseklik test edilen şey olduğu için ekrandan okunamamalı, sadece "

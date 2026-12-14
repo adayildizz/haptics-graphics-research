@@ -11,6 +11,7 @@ curve before running a live participant.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import sys
 import time
@@ -503,12 +504,9 @@ def run() -> int:
     )
 
     resolved_seed = resolve_seed(cfg)
-    write_config_snapshot(
-        cfg,
-        config_snapshot_path,
-        # render_mode is no longer a setting; it stays in the snapshot so sessions remain comparable with older ones.
-        extra={"session_id": session_id, "resolved_rng_seed": resolved_seed, "render_mode": RENDER_MODE},
-    )
+    # render_mode is no longer a setting; it stays in the snapshot so sessions remain comparable with older ones.
+    snapshot_extra = {"session_id": session_id, "resolved_rng_seed": resolved_seed, "render_mode": RENDER_MODE}
+    write_config_snapshot(cfg, config_snapshot_path, extra=snapshot_extra)
 
     trace_recorder = None
     trace_path = trial_path.parent / f"{session_id}_trace.sqlite3"
@@ -547,20 +545,32 @@ def run() -> int:
     cue_link = None
     cue_status = ""
     if cfg.cue_enabled:
-        from .cue_link import CueLink, describe, transport_for
+        from .cue_link import CueLink, CuePattern, describe, transport_for
 
         where = describe(cfg.cue_connection, cfg.cue_port, cfg.cue_device_name)
+        pattern = CuePattern.from_config(cfg)
         print(f"Haptuator cue: connecting to the ESP32 over {where} ...")
-        cue_link = CueLink(transport_for(cfg.cue_connection, cfg.cue_port, cfg.cue_device_name)).start()
+        cue_link = CueLink(
+            transport_for(cfg.cue_connection, cfg.cue_port, cfg.cue_device_name), pattern=pattern
+        ).start()
         trial_render.use_cue_link(cue_link)
-        # The link keeps trying in the background; a session that starts without it runs on with EA only.
-        # The start screen is one line, so its note is short; the console says more.
+        # The link keeps trying in the background; a session that starts without it runs on with EA only. It sends
+        # the pattern first on every connection, so once connected, pattern_status is that connection's answer.
+        # The start screen gives the cue its own line; the console says more.
         if cue_link.wait_connected(CUE_CONNECT_WAIT_S):
-            cue_status = " Cue: connected."
-            print(f"Haptuator cue: connected over {where}.")
+            status = cue_link.pattern_status
+            cue_status = f"\nCue: connected, pattern {pattern.short()} - {status.label()}."
+            print(f"Haptuator cue: connected over {where}. Pattern {pattern.long()}: {status.explanation()}.")
+            if not status.confirmed:
+                print(f"WARNING: the Haptuator cue pattern is not confirmed ({pattern.line}).")
         else:
-            cue_status = " Cue: NOT connected!"
+            cue_status = f"\nCue: NOT connected! Pattern {pattern.short()} is sent when it connects."
             print(f"WARNING: Haptuator cue not connected ({cue_link.last_error or 'timed out'}); still trying.")
+        # The pattern sent at each connection and the ESP32's answer, in the session record.
+        snapshot_extra["cue_pattern_log"] = cue_link.pattern_log()
+        write_config_snapshot(cfg, config_snapshot_path, extra=snapshot_extra)
+        if trace_recorder is not None:
+            trace_recorder.set_metadata("cue_pattern_log", json.dumps(cue_link.pattern_log()))
 
     try:
         if force is not None and not start_force_sensor(screen, force):
@@ -600,6 +610,8 @@ def run() -> int:
         if cue_link is not None:
             trial_render.use_cue_link(None)
             cue_link.close()
+            if trace_recorder is not None:  # again, with any reconnection during the session
+                trace_recorder.set_metadata("cue_pattern_log", json.dumps(cue_link.pattern_log()))
         stimulus.close_hardware(instrument)
         if force is not None:
             force.stop()  # only now: the signal is off; its summary goes to the trace before that is closed
