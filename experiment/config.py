@@ -50,6 +50,55 @@ HAPTIC_SURFACE_HEIGHT_MM = 145.0
 HAPTIC_SURFACE_LEFT_PADDING_MM = 23.0
 HAPTIC_SURFACE_TOP_PADDING_MM = 16.0
 
+# Haptuator pulse pattern, sent to the ESP32 as a PATTERN line (experiment.cue_link). The firmware refuses anything
+# outside these limits, so they are kept in step with firmware/esp32_cue/esp32_cue.ino; change both together.
+CUE_FREQUENCY_RANGE_HZ = (90.0, 1000.0)  # the Haptuator's rated range; above ~500 Hz it becomes audible
+CUE_PULSE_COUNT_RANGE = (1, 4)
+CUE_RAMP_MS = 5.0  # fixed in the firmware: each pulse starts and ends with a smooth ramp this long
+CUE_PULSE_MS_RANGE = (2 * CUE_RAMP_MS, 100.0)  # both ramps must fit in a pulse
+CUE_GAP_MS_RANGE = (0.0, 100.0)  # not used when there is one pulse
+CUE_PATTERN_MAX_MS = 250.0  # what the firmware's sample buffer holds
+# Fraction of the amplifier's full scale. Raise it (here and AMPLITUDE_MAX in the firmware) only after measuring the
+# voltage across the Haptuator with the oscilloscope and keeping it under 3.0 V.
+CUE_AMPLITUDE_MAX = 0.2
+
+
+def cue_pattern_total_ms(pulse_count: int, pulse_ms: float, gap_ms: float) -> float:
+    """How long a pulse pattern lasts: every pulse, and a gap between each two."""
+    return pulse_count * pulse_ms + (pulse_count - 1) * gap_ms
+
+
+def check_cue_pattern(frequency_hz: float, pulse_count: int, pulse_ms: float, gap_ms: float, amplitude: float) -> None:
+    """Raise ValueError, naming the setting, if the ESP32 would refuse this pulse pattern."""
+    low, high = CUE_FREQUENCY_RANGE_HZ
+    if not low <= frequency_hz <= high:
+        raise ValueError(
+            f"cue_frequency_hz must be {low:g}-{high:g} Hz (the Haptuator's rated range), got {frequency_hz!r}"
+        )
+    low, high = CUE_PULSE_COUNT_RANGE
+    if isinstance(pulse_count, bool) or not isinstance(pulse_count, int) or not low <= pulse_count <= high:
+        raise ValueError(f"cue_pulse_count must be a whole number from {low} to {high}, got {pulse_count!r}")
+    low, high = CUE_PULSE_MS_RANGE
+    if not low <= pulse_ms <= high:
+        raise ValueError(
+            f"cue_pulse_ms must be {low:g}-{high:g} ms (each pulse holds two {CUE_RAMP_MS:g} ms ramps), "
+            f"got {pulse_ms!r}"
+        )
+    low, high = CUE_GAP_MS_RANGE
+    if not low <= gap_ms <= high:
+        raise ValueError(f"cue_gap_ms must be {low:g}-{high:g} ms, got {gap_ms!r}")
+    if not 0 < amplitude <= CUE_AMPLITUDE_MAX:
+        raise ValueError(
+            f"cue_amplitude must be above 0 and at most {CUE_AMPLITUDE_MAX:g} (the limit stays until the voltage "
+            f"across the Haptuator is checked with the oscilloscope), got {amplitude!r}"
+        )
+    total_ms = cue_pattern_total_ms(pulse_count, pulse_ms, gap_ms)
+    if total_ms > CUE_PATTERN_MAX_MS:
+        raise ValueError(
+            f"the cue pattern lasts {total_ms:g} ms (cue_pulse_count x cue_pulse_ms + gaps); "
+            f"the ESP32 holds at most {CUE_PATTERN_MAX_MS:g} ms"
+        )
+
 
 @dataclass(frozen=True)
 class ExperimentConfig:
@@ -107,6 +156,12 @@ class ExperimentConfig:
     cue_corner_mm: float = 1.0
     cue_jump_mm: float = 20.0
     cue_min_interval_ms: float = 100.0
+    # The pulse pattern the PC sends to the ESP32 at connect; limits above (CUE_*). Placeholders: nothing is decided.
+    cue_frequency_hz: float = 200.0
+    cue_pulse_count: int = 2
+    cue_pulse_ms: float = 25.0
+    cue_gap_ms: float = 30.0  # between two pulses
+    cue_amplitude: float = 0.20  # fraction of the amplifier's full scale, at most CUE_AMPLITUDE_MAX
 
     # Hardware
     carrier_freq_hz: float = 125.0
@@ -191,6 +246,16 @@ class ExperimentConfig:
             raise ValueError("cue_jump_mm must be > 0")
         if self.cue_min_interval_ms <= 0:
             raise ValueError("cue_min_interval_ms must be > 0: there is one Haptuator, one pulse at a time")
+        check_cue_pattern(
+            self.cue_frequency_hz, self.cue_pulse_count, self.cue_pulse_ms, self.cue_gap_ms, self.cue_amplitude
+        )
+        pattern_ms = cue_pattern_total_ms(self.cue_pulse_count, self.cue_pulse_ms, self.cue_gap_ms)
+        if pattern_ms >= self.cue_min_interval_ms:
+            raise ValueError(
+                f"the cue pattern lasts {pattern_ms:g} ms (cue_pulse_count x cue_pulse_ms + gaps), so it must be "
+                f"shorter than cue_min_interval_ms ({self.cue_min_interval_ms:g} ms): one pattern has to end "
+                "before the next can start"
+            )
         if self.dominant_hand not in ("", "left", "right"):
             raise ValueError("dominant_hand must be 'left', 'right', or empty")
         if self.mode == "staircase_pilot":

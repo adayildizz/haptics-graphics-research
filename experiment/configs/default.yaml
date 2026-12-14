@@ -41,6 +41,11 @@ cue_rearm_mm: 3.0                # a bar that pulsed waits until the finger is t
 cue_corner_mm: 1.0               # the top edge counts this far beyond each side of the bar
 cue_jump_mm: 20.0                # a longer step between two samples is a lift, not a crossing
 cue_min_interval_ms: 100.0       # at least this long between two pulses
+cue_frequency_hz: 200.0          # pulse pattern, sent to the ESP32 at connect; placeholders, nothing decided: 90-1000 Hz
+cue_pulse_count: 2               # 1-4 pulses
+cue_pulse_ms: 25.0               # each pulse, 10-100 ms
+cue_gap_ms: 30.0                 # between two pulses, 0-100 ms; the whole pattern must be shorter than cue_min_interval_ms
+cue_amplitude: 0.20              # fraction of the amplifier's full scale; at most 0.2 until the oscilloscope check
 
 carrier_freq_hz: 125.0
 voltage_peak: 4.0
