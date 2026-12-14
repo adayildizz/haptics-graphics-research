@@ -482,11 +482,12 @@ def run() -> int:
     # thousands of Python-level sine evaluations, which would drop frames if
     # it happened lazily inside the first trial.
     audio_cues.preload()
-    # Brown masking noise runs from here until the session ends, so the
-    # participant never hears the rig (relay clicks, fans, the operator's
-    # keyboard). Cues and speech play over it on other mixer channels.
+    # Masking noise (white by default, see masking_noise_type) runs from here
+    # until the session ends, so the participant never hears the rig (relay
+    # clicks, fans, the operator's keyboard). Cues and speech play over it on
+    # other mixer channels.
     if cfg.masking_noise:
-        masking_noise.start(cfg.masking_noise_volume)
+        masking_noise.start(cfg.masking_noise_volume, cfg.masking_noise_type)
     clock = pygame.time.Clock()
     session_id, trial_path, config_snapshot_path = _session_paths(cfg, participant)
 

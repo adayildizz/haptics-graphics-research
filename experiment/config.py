@@ -41,6 +41,9 @@ IR_FRAME_SCREEN_HEIGHT_PX = 1080
 FORCE_TERMINALS = ("diff", "rse", "nrse", "default")
 FORCE_QUIET_WINDOW_S = 0.5  # the zero comes from the quietest stretch this long (force_measure.QUIET_WINDOW_S)
 
+# Masking noise in the headphones: the kinds experiment.masking_noise can render.
+MASKING_NOISE_TYPES = ("white", "brown")
+
 # Physical touch surface placement inside the IR frame.
 HAPTIC_SURFACE_WIDTH_MM = 194.0
 HAPTIC_SURFACE_HEIGHT_MM = 145.0
@@ -86,6 +89,7 @@ class ExperimentConfig:
 
     # Audio environment
     masking_noise: bool = True
+    masking_noise_type: str = "white"  # "white" | "brown" (MASKING_NOISE_TYPES)
     masking_noise_volume: float = 0.30
 
     # Display
@@ -155,6 +159,10 @@ class ExperimentConfig:
             raise ValueError("practice_pass_fraction must be between 0 and 1")
         if not 0 <= self.masking_noise_volume <= 1:
             raise ValueError("masking_noise_volume must be between 0 and 1")
+        if self.masking_noise_type not in MASKING_NOISE_TYPES:
+            raise ValueError(
+                f"masking_noise_type must be one of {MASKING_NOISE_TYPES}, got {self.masking_noise_type!r}"
+            )
         if self.signal_watchdog_ms <= 0:
             raise ValueError("signal_watchdog_ms must be > 0")
         if self.force_sensor and not self.record_main_trace:

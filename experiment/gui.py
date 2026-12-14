@@ -25,7 +25,7 @@ from typing import Any, Iterable
 import yaml
 from PIL import Image, ImageTk
 
-from .config import ExperimentConfig, config_to_dict, load_experiment_config
+from .config import MASKING_NOISE_TYPES, ExperimentConfig, config_to_dict, load_experiment_config
 from .replay_tab import ReplayTab
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -35,7 +35,7 @@ DEFAULT_CONFIG_PATH = CONFIGS_DIR / "default.yaml"
 LAST_USED_PATH = CONFIGS_DIR / ".last_used.yaml"
 
 # (attribute, Turkish label, kind)
-# kind in {"float", "int", "optional_int", "bool", "mode", "hand", "cue_connection", "seconds", "str"}
+# kind in {"float", "int", "optional_int", "bool", "mode", "hand", "cue_connection", "noise_type", "seconds", "str"}
 FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
     ("Katılımcı", [
         ("participant_id", "Katılımcı ID", "str"),
@@ -70,8 +70,9 @@ FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
         ("break_every_n_trials", "Kaç denemede bir mola (0 = mola yok)", "int"),
         ("practice_voice_feedback", "Alıştırmada sesli hız yönlendirmesi", "bool"),
         ("practice_spoken_feedback", "Alıştırmada sesli doğru/yanlış bildirimi", "bool"),
-        ("masking_noise", "Kulaklıkta brown noise çal", "bool"),
-        ("masking_noise_volume", "Brown noise ses seviyesi (0-1)", "float"),
+        ("masking_noise", "Kulaklıkta maskeleme gürültüsü çal", "bool"),
+        ("masking_noise_type", "Maskeleme gürültüsü türü", "noise_type"),
+        ("masking_noise_volume", "Maskeleme gürültüsü ses seviyesi (0-1)", "float"),
         ("ideal_finger_speed_mm_s", "İdeal parmak hızı (mm/s)", "float"),
         ("ideal_speed_tolerance_pct", "İdeal hız toleransı (oran)", "float"),
         ("record_main_trace", "Ana deney hareket kaydı", "bool"),
@@ -105,6 +106,7 @@ FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
 MODE_CHOICES = ["constant_stimuli"]
 HAND_CHOICES = ["", "left", "right"]
 CUE_CONNECTION_CHOICES = ["usb", "bluetooth"]
+NOISE_TYPE_CHOICES = list(MASKING_NOISE_TYPES)
 
 # "seconds" alanlarının spinbox sınırları. Panel sınırları; gerçek doğrulama
 # config.py'de (response_timeout_s > 0). Üst sınır, yanlışlıkla girilen bir
@@ -174,11 +176,15 @@ FIELD_HELP: dict[str, str] = {
     "practice_spoken_feedback": "Alıştırmada her yanıttan sonra 'Correct' / 'Incorrect' sesli "
     "söylenir. Katılımcı gözü bağlı olduğu için ekrandaki yazı yalnızca operatöre görünür; "
     "sesli bildirim olmadan alıştırmada geri bildirim yok demektir.",
-    "masking_noise": "Oturum boyunca kulaklıkta sürekli brown noise çalar (program başlar başlamaz "
-    "başlar, çıkışta durur). Cihaz ve klavye seslerini maskeler. Cevap/timeout sesleri ve TTS "
+    "masking_noise": "Oturum boyunca kulaklıkta sürekli maskeleme gürültüsü çalar (program başlar "
+    "başlamaz başlar, çıkışta durur). Cihaz ve klavye seslerini maskeler. Cevap/timeout sesleri ve TTS "
     "bunun üstünden çalar; seviyeyi kulaklıkla test edin.",
-    "masking_noise_volume": "Brown noise kanal seviyesi, 0-1 arası. 0.30 ile başlayın; cevap sesi ve "
-    "konuşma hâlâ rahat duyulmalı, cihazın tıkırtısı duyulmamalı.",
+    "masking_noise_type": "white: varsayılan; düz spektrum, laboratuvar makalelerindeki gibi. brown: "
+    "Eylül şartnamesindeki koyu, uğultulu ses. İkisi aynı tepe seviyesine ayarlanır ama white yaklaşık "
+    "10 dB daha yüksek ve sert duyulur: türü değiştirince seviyeyi kulaklıkla tekrar kontrol edin.",
+    "masking_noise_volume": "Maskeleme gürültüsünün kanal seviyesi, 0-1 arası. 0.30 ile başlayın; cevap "
+    "sesi ve konuşma hâlâ rahat duyulmalı, cihazın tıkırtısı duyulmamalı. Tür değişince yeniden "
+    "kontrol edin.",
     "response_timeout_s": "Deneme başına tanınan yanıt süresi; varsayılan 30 saniye. Alıştırma "
     "denemeleri dahil her denemede geçerlidir (katılımcı saati ilk kez ana blokta görmesin diye) "
     "ve ekranda geri sayım olarak gösterilir, son 5 saniyede kırmızıya döner. Süre dolunca yumuşak "
@@ -425,6 +431,11 @@ class LauncherApp:
             ttk.Combobox(parent, textvariable=var, values=CUE_CONNECTION_CHOICES, state="readonly", width=22).grid(
                 row=row, column=1, sticky="w", pady=(6, 0)
             )
+        elif kind == "noise_type":
+            var = tk.StringVar()
+            ttk.Combobox(parent, textvariable=var, values=NOISE_TYPE_CHOICES, state="readonly", width=22).grid(
+                row=row, column=1, sticky="w", pady=(6, 0)
+            )
         elif kind == "seconds":
             var = tk.StringVar()
             # A spinbox so the limit can be nudged without retyping. ttk.Spinbox
@@ -477,7 +488,7 @@ class LauncherApp:
             raw = var.get()
             if kind == "bool":
                 kwargs[attr] = bool(raw)
-            elif kind in ("str", "mode", "hand", "cue_connection"):
+            elif kind in ("str", "mode", "hand", "cue_connection", "noise_type"):
                 kwargs[attr] = str(raw).strip()
             elif kind == "optional_int":
                 text = str(raw).strip()

@@ -21,14 +21,24 @@ def test_load_default_yaml_config():
     assert cfg.record_main_trace is True
     assert cfg.mode == "constant_stimuli"
     # The briefing: six real levels at +-10/20/30 (odd n drops 0%), no break
-    # screens, 16 practice trials passed at 12, spoken feedback, brown noise.
+    # screens, 16 practice trials passed at 12, spoken feedback, masking noise
+    # (white since 12 Dec; brown, the September spec, is still selectable).
     assert cfg.n_levels == 7
     assert cfg.break_every_n_trials == 0
     assert cfg.n_practice_trials == 16
     assert cfg.practice_pass_fraction == 0.75
     assert cfg.practice_spoken_feedback is True
     assert cfg.masking_noise is True
+    assert cfg.masking_noise_type == "white"
     assert cfg.dominant_hand == ""
+
+
+def test_masking_noise_type_defaults_to_white_and_is_validated():
+    assert ExperimentConfig(base_height_mm=10.0, bar_width_mm=10.0).masking_noise_type == "white"
+    brown = ExperimentConfig(base_height_mm=10.0, bar_width_mm=10.0, masking_noise_type="brown")
+    assert brown.masking_noise_type == "brown"
+    with pytest.raises(ValueError, match="masking_noise_type"):
+        ExperimentConfig(base_height_mm=10.0, bar_width_mm=10.0, masking_noise_type="pink")
 
 
 def test_dominant_hand_is_validated():

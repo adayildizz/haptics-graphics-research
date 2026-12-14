@@ -357,10 +357,14 @@ the side of the non-exploring hand. Record which hand explores in
 `dominant_hand` (`left` / `right`); it is written to every trial row and the
 config snapshot so exploration strategies can be compared by hand.
 
-From the moment the program starts until it exits, **continuous brown noise**
+From the moment the program starts until it exits, **continuous masking noise**
 (`masking_noise`, level `masking_noise_volume`) plays in the headphones from a
 reserved mixer channel, masking the rig; the cues and the practice voice play
-over it (`experiment/masking_noise.py`).
+over it (`experiment/masking_noise.py`). It is **white noise** by default;
+`masking_noise_type: brown` switches to the brown noise of the original
+September spec. Both are normalised to the same peak, but white noise is
+about 10 dB louder (A-weighted) and harsher at the same `masking_noise_volume`,
+so check the level with the headphones after switching.
 
 1. **Start screen.** The session opens on a "Ready to begin" prompt showing the
    mode and the base height/width for this configuration. Press **Space** or
@@ -510,7 +514,8 @@ ideal_finger_speed_mm_s: 100.0
 ideal_speed_tolerance_pct: 0.30
 record_main_trace: true   # practice attempts are traced too, tagged is_practice / practice_round
 
-masking_noise: true       # continuous brown noise in the headphones for the whole session
+masking_noise: true       # continuous masking noise in the headphones for the whole session
+masking_noise_type: white # white | brown
 masking_noise_volume: 0.30
 
 blind_test_mode: false   # true -> hide bars, locate them by touch only (no visual)
