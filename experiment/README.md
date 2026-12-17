@@ -940,3 +940,16 @@ continues with the next attempt in chronological order.
 - Sun et al. (2023). Investigating the minimum perceived linewidth of electroadhesion devices. *Displays*, 76, 102342.
 - Holmes & Tamè (2023). Two-point discrimination. *(methodology rationale for separated bar design)*
 - Tang & Beebe (1998). *(inter-bar spacing baseline)*
+
+## Starting a session
+
+Each participant does two sessions, in this order: EA only, then EA plus the wrist cue. Start each with one command from the repository root:
+
+```bash
+python -m experiment.start P01 ea
+python -m experiment.start P01 cue
+```
+
+The design comes from `configs/session.yaml` (base 100 mm, width 20 mm, force sensor on; the levels are not final). The command changes only `participant_id` and `cue_enabled` (`ea`: off, `cue`: on), so the two sessions cannot differ in anything else; the condition is saved in the session's config snapshot as `cue_enabled`.
+
+Before anything starts it prints a summary: participant, condition, base height and bar width, the levels, practice trials per round, main trials (with the catch trials), response timeout, masking noise type and volume, force sensor with its calibration file and whether that file exists, cue with its connection and port, and `blind_test_mode`. It refuses to start if the force sensor is on and the calibration file is missing, and warns if `data/` already holds sessions of this participant ID. Press Enter to start or Ctrl+C to cancel. Options: `--windowed` (a debug window), `--yes` (no Enter), `--config PATH` (another design file). The session itself runs through `experiment.main`, exactly as from the GUI.

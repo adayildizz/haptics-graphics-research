@@ -38,5 +38,7 @@ $RECYCLE.BIN/
 
 # --- Experiment GUI local state ---
 experiment/configs/.last_used.yaml
+# --- The resolved config experiment.start writes for its session ---
+experiment/configs/.start_session.yaml
 # --- Generated experiment data and replay recordings ---
 experiment/data/
