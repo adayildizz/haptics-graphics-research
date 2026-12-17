@@ -1,0 +1,155 @@
+"""Start one real session with a single command.
+
+    python -m experiment.start P01 ea     # first session: EA only
+    python -m experiment.start P01 cue    # second session: EA plus the wrist cue
+
+The design comes from one file (``configs/session.yaml`` by default). The command changes only two things in
+it: ``participant_id`` from PARTICIPANT and ``cue_enabled`` from CONDITION, so the two conditions cannot differ
+in anything else. Before the session starts it prints a summary, refuses to start if the force sensor is on and
+its calibration file is missing, warns if the data folder already holds sessions of this participant, and waits
+for Enter. The session itself runs through ``experiment.main``, as from the GUI.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+import yaml
+
+from . import constant_stimuli, data_logger
+from .config import ExperimentConfig, config_to_dict, load_experiment_config
+from .force_session import cal_file_path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CONFIGS_DIR = Path(__file__).resolve().parent / "configs"
+SESSION_CONFIG = CONFIGS_DIR / "session.yaml"
+RESOLVED_CONFIG = CONFIGS_DIR / ".start_session.yaml"  # git ignores it; rewritten at every start
+CONDITIONS = {"ea": False, "cue": True}  # condition -> cue_enabled
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="python -m experiment.start",
+        description="Start one session: ea (EA only) or cue (EA plus the wrist cue).",
+    )
+    parser.add_argument("participant", help="Participant ID, e.g. P01.")
+    parser.add_argument("condition", choices=sorted(CONDITIONS), help="ea: cue off; cue: cue on.")
+    parser.add_argument("--config", type=Path, default=SESSION_CONFIG, help="Design file (default: %(default)s).")
+    parser.add_argument("--windowed", action="store_true", help="Use a debug window instead of fullscreen.")
+    parser.add_argument("--yes", action="store_true", help="Start without waiting for Enter.")
+    return parser.parse_args(argv)
+
+
+def session_config(path: Path, participant: str, condition: str) -> ExperimentConfig:
+    """The design file with only the participant and the cue set from the command."""
+    if not participant.strip():
+        raise ValueError("the participant ID must not be empty")
+    return replace(load_experiment_config(path), participant_id=participant, cue_enabled=CONDITIONS[condition])
+
+
+def main_trial_count(cfg: ExperimentConfig) -> tuple[int, int]:
+    """(main trials in total, of them catch trials), from the same function the session builds its block with."""
+    trials = constant_stimuli.build_trial_sequence(cfg, seed=0)  # the count does not depend on the seed
+    return len(trials), sum(spec.is_catch for spec in trials)
+
+
+def existing_sessions(participant: str, data_dir: Path = data_logger.DATA_DIR) -> int:
+    """How many sessions of this participant the data folder already holds (one config snapshot per session)."""
+    if not data_dir.is_dir():
+        return 0
+    pattern = re.compile(rf"{re.escape(participant)}_\d{{8}}_\d{{6}}_config\.json")
+    return sum(1 for path in data_dir.iterdir() if pattern.fullmatch(path.name))
+
+
+def missing_cal_file(cfg: ExperimentConfig) -> Path | None:
+    """The calibration file, if the force sensor is on and that file does not exist; else None."""
+    if not cfg.force_sensor:
+        return None
+    path = cal_file_path(cfg.force_cal_file)
+    return None if path.is_file() else path
+
+
+def summary(cfg: ExperimentConfig, condition: str) -> str:
+    levels = ", ".join(f"{level * 100:+g}%" for level in constant_stimuli.compute_levels(cfg))
+    n_main, n_catch = main_trial_count(cfg)
+    if cfg.force_sensor:
+        cal = cal_file_path(cfg.force_cal_file)
+        force = f"on, calibration {cfg.force_cal_file} ({'found' if cal.is_file() else 'NOT FOUND'})"
+    else:
+        force = "off"
+    if cfg.cue_enabled:
+        where = cfg.cue_port if cfg.cue_connection == "usb" else cfg.cue_device_name
+        cue = f"on, {cfg.cue_connection} ({where})"
+    else:
+        cue = "off"
+    noise = f"{cfg.masking_noise_type}, volume {cfg.masking_noise_volume:g}" if cfg.masking_noise else "off"
+    lines = [
+        ("Participant", cfg.participant_id),
+        ("Condition", f"{condition} ({'EA plus wrist cue' if cfg.cue_enabled else 'EA only'})"),
+        ("Base height", f"{cfg.base_height_mm:g} mm"),
+        ("Bar width", f"{cfg.bar_width_mm:g} mm"),
+        ("Levels", levels),
+        ("Practice trials", f"{cfg.n_practice_trials} per round (repeats below {cfg.practice_pass_fraction:.0%})"),
+        ("Main trials", f"{n_main} ({n_main - n_catch} + {n_catch} catch)"),
+        ("Response timeout", f"{cfg.response_timeout_s:g} s"),
+        ("Masking noise", noise),
+        ("Force sensor", force),
+        ("Cue", cue),
+        ("Blind test mode", "on" if cfg.blind_test_mode else "off"),
+    ]
+    width = max(len(name) for name, _ in lines)
+    return "\n".join(f"  {name + ':':<{width + 1}} {value}" for name, value in lines)
+
+
+def launch(cfg: ExperimentConfig, windowed: bool) -> int:
+    """Run the session through experiment.main with the resolved config, as the GUI does."""
+    from . import main as main_module
+
+    RESOLVED_CONFIG.write_text(yaml.safe_dump(config_to_dict(cfg), sort_keys=False))
+    argv = ["experiment.main", "--config", str(RESOLVED_CONFIG), "--participant", cfg.participant_id]
+    if windowed:
+        argv.append("--windowed")
+    sys.argv = argv
+    return main_module.run()
+
+
+def run(argv: list[str] | None = None, data_dir: Path = data_logger.DATA_DIR) -> int:
+    args = parse_args(argv)
+    try:
+        cfg = session_config(args.config, args.participant, args.condition)
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"ERROR: cannot use {args.config}: {exc}")
+        return 2
+
+    print(f"Session from {args.config}:")
+    print(summary(cfg, args.condition))
+
+    cal = missing_cal_file(cfg)
+    if cal is not None:
+        print(f"\nERROR: the force sensor is on but its calibration file does not exist:\n  {cal}")
+        print("The session does not start. Put the file there or fix force_cal_file in the design file.")
+        return 2
+
+    n_before = existing_sessions(cfg.participant_id, data_dir)
+    if n_before:
+        print(
+            f"\nWARNING: {data_dir} already holds {n_before} session(s) of {cfg.participant_id}. "
+            "Check that the participant ID is right."
+        )
+
+    if not args.yes:
+        try:
+            input("\nPress Enter to start, Ctrl+C to cancel. ")
+        except (KeyboardInterrupt, EOFError):
+            print("\nCancelled; nothing was started.")
+            return 1
+
+    return launch(cfg, args.windowed)
+
+
+if __name__ == "__main__":
+    sys.exit(run())

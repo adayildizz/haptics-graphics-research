@@ -1,0 +1,61 @@
+# The design file for real sessions, started with python -m experiment.start PARTICIPANT ea|cue.
+# Same as default.yaml except three values, which are Ada's recorded decisions:
+# base_height_mm 100, bar_width_mm 20, force_sensor true.
+# The levels (+-10/20/30 %) are not final yet.
+# cue_enabled is set by the start command from the condition (ea: off, cue: on); the value here is not used.
+
+base_height_mm: 100.0
+bar_width_mm: 20.0
+inter_bar_gap_mm: 40.0
+
+delta_max_pct: 0.30
+n_levels: 7                      # odd -> the 0% midpoint is dropped: +-10/20/30%, six real levels
+include_zero_level: false
+trials_per_level: 10
+sweeps_per_block: 1              # levels per block = n_levels * this; 1 -> blocks of 6
+catch_trial_pct: 0.10
+
+feedback: false
+n_practice_trials: 16
+practice_easiest_levels: 2       # practice uses the 2 largest |level| magnitudes, both signs: +-20% and +-30%
+break_every_n_trials: 0          # 0 = the main block runs without break screens
+response_timeout_s: 30.0         # response time limit, practice trials included
+max_trial_attempts: 3            # incl. the first showing; caps the timeout-retry loop
+practice_voice_feedback: true
+practice_spoken_feedback: true   # spoken Correct/Incorrect in practice (participant is blindfolded)
+practice_pass_fraction: 0.75     # 16 trials -> at least 12 correct, otherwise practice repeats
+ideal_finger_speed_mm_s: 100.0  # 10 cm/s
+ideal_speed_tolerance_pct: 0.30 # accepted band: 70-130 mm/s
+record_main_trace: true          # records practice attempts too (tagged is_practice)
+
+masking_noise: true              # continuous masking noise in the headphones for the whole session
+masking_noise_type: white        # white | brown; check the level with the headphones after switching
+masking_noise_volume: 0.30
+
+signal_watchdog_ms: 100.0        # no plan from the main loop for this long -> signal off
+
+cue_enabled: false               # not used: experiment.start sets it from the condition (ea: off, cue: on)
+cue_connection: usb              # usb (the cable) | bluetooth
+cue_port: auto                   # usb: the serial port, e.g. COM5, or auto to find the ESP32
+cue_device_name: EA-CUE          # bluetooth: the ESP32's name
+cue_rearm_mm: 3.0                # a bar that pulsed waits until the finger is this far from its top edge
+cue_corner_mm: 1.0               # the top edge counts this far beyond each side of the bar
+cue_jump_mm: 20.0                # a longer step between two samples is a lift, not a crossing
+cue_min_interval_ms: 100.0       # at least this long between two pulses
+
+carrier_freq_hz: 125.0
+voltage_peak: 4.0
+ir_sample_hz_nominal: 100.0
+
+force_sensor: true               # true: record the force sensor for the whole session (needs record_main_trace)
+force_cal_file: "FT05411.cal"    # the sensor's ATI calibration; relative to the repository root, or absolute
+force_device: "Dev1"             # the NI card, as NI MAX names it
+force_first_channel: 0           # gauges on ai0-ai5
+force_terminal: "diff"           # diff | rse | nrse | default
+force_range_v: 10.0              # input range, +-10 V
+force_zero_s: 3.0                # each hands-off step, before practice and before the main block
+
+rng_seed: null
+participant_id: ""
+dominant_hand: ""               # "left" | "right": the exploring hand; arrow keys go under the other one
+mode: constant_stimuli
