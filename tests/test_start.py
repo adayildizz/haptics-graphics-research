@@ -50,9 +50,9 @@ def test_summary_trial_counts_match_the_session():
         trials = constant_stimuli.build_schedule(cfg, seed)
         assert start.main_trial_count(cfg) == (len(trials), sum(t.spec.is_catch for t in trials))
     n_main, n_catch = start.main_trial_count(cfg)
-    assert (n_main, n_catch) == (66, 6)  # 6 levels x 10 + 10 % catch
+    assert (n_main, n_catch) == (60, 0)  # 6 levels x 10, no catch trials (20 Dec)
     text = start.summary(cfg, "ea")
-    assert "66 (60 + 6 catch)" in text
+    assert "60 (60 + 0 catch)" in text
     assert f"{len(constant_stimuli.build_practice_sequence(cfg, random.Random(0)))} per round" in text
 
 
@@ -136,7 +136,7 @@ def test_level_sets(name, magnitudes):
     got = sorted({round(abs(level) * 100, 1) for level in constant_stimuli.compute_levels(cfg)})
     assert got == magnitudes
     assert start.level_set_name(cfg) == name
-    assert start.main_trial_count(cfg) == (66, 6)
+    assert start.main_trial_count(cfg) == (60, 0)
 
 
 def test_without_levels_flag_the_design_file_is_used():

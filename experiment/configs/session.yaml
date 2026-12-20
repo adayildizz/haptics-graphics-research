@@ -14,7 +14,7 @@ n_levels: 7                      # odd -> the 0% midpoint is dropped: +-10/20/30
 include_zero_level: false
 trials_per_level: 10
 sweeps_per_block: 1              # levels per block = n_levels * this; 1 -> blocks of 6
-catch_trial_pct: 0.10
+catch_trial_pct: 0.0              # no catch trials (Ada, 20 Dec): the main block is the 60 level trials only
 
 feedback: false
 n_practice_trials: 16
