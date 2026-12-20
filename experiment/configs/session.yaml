@@ -1,15 +1,17 @@
 # The design file for real sessions, started with python -m experiment.start PARTICIPANT ea|cue.
-# Same as default.yaml except three values, which are Ada's recorded decisions:
-# base_height_mm 100, bar_width_mm 20, force_sensor true.
-# The levels (+-10/20/30 %) are not final yet.
+# Same as default.yaml except these values. Ada's recorded decisions: base_height_mm 100, bar_width_mm 20,
+# force_sensor true. Proposed 20 Dec, to confirm: blind_test_mode true (the operator's screen does not show which
+# bar is taller during data sessions).
+# Levels: +-5/10/15 % (5/10/15 mm) for the 21 Dec pilot, proposed 20 Dec; +-10 % was at ceiling at 100 mm and the
+# rig's own edge error is about 3 mm, so the smallest level stays above it. Not final until the pilot.
 # cue_enabled is set by the start command from the condition (ea: off, cue: on); the value here is not used.
 
 base_height_mm: 100.0
 bar_width_mm: 20.0
 inter_bar_gap_mm: 40.0
 
-delta_max_pct: 0.30
-n_levels: 7                      # odd -> the 0% midpoint is dropped: +-10/20/30%, six real levels
+delta_max_pct: 0.15
+n_levels: 7                      # odd -> the 0% midpoint is dropped: +-5/10/15%, six real levels
 include_zero_level: false
 trials_per_level: 10
 sweeps_per_block: 1              # levels per block = n_levels * this; 1 -> blocks of 6
@@ -17,7 +19,7 @@ catch_trial_pct: 0.10
 
 feedback: false
 n_practice_trials: 16
-practice_easiest_levels: 2       # practice uses the 2 largest |level| magnitudes, both signs: +-20% and +-30%
+practice_easiest_levels: 2       # practice uses the 2 largest |level| magnitudes, both signs: +-10% and +-15%
 break_every_n_trials: 0          # 0 = the main block runs without break screens
 response_timeout_s: 30.0         # response time limit, practice trials included
 max_trial_attempts: 3            # incl. the first showing; caps the timeout-retry loop
@@ -42,6 +44,11 @@ cue_rearm_mm: 3.0                # a bar that pulsed waits until the finger is t
 cue_corner_mm: 1.0               # the top edge counts this far beyond each side of the bar
 cue_jump_mm: 20.0                # a longer step between two samples is a lift, not a crossing
 cue_min_interval_ms: 100.0       # at least this long between two pulses
+cue_frequency_hz: 200.0          # pulse pattern, sent to the ESP32 at connect; placeholders until the 21 Dec try-out
+cue_pulse_count: 2               # (python -m experiment.cue_link try); 1-4 pulses
+cue_pulse_ms: 25.0               # each pulse, 10-100 ms
+cue_gap_ms: 30.0                 # between two pulses, 0-100 ms
+cue_amplitude: 0.20              # at most 0.2 until the oscilloscope check across the Haptuator
 
 carrier_freq_hz: 125.0
 voltage_peak: 4.0
@@ -54,6 +61,8 @@ force_first_channel: 0           # gauges on ai0-ai5
 force_terminal: "diff"           # diff | rse | nrse | default
 force_range_v: 10.0              # input range, +-10 V
 force_zero_s: 3.0                # each hands-off step, before practice and before the main block
+
+blind_test_mode: true            # bars not drawn on the operator's screen; found by touch only
 
 rng_seed: null
 participant_id: ""
