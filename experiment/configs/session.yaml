@@ -29,9 +29,10 @@ ideal_finger_speed_mm_s: 100.0  # 10 cm/s
 ideal_speed_tolerance_pct: 0.30 # accepted band: 70-130 mm/s
 record_main_trace: true          # records practice attempts too (tagged is_practice)
 
-masking_noise: true              # continuous masking noise in the headphones for the whole session
+masking_noise: true              # masking noise in the headphones
 masking_noise_type: white        # white | brown; check the level with the headphones after switching
 masking_noise_volume: 0.30
+masking_noise_trials_only: true  # only while a trial runs (start to answer); false: the whole session
 
 signal_watchdog_ms: 100.0        # no plan from the main loop for this long -> signal off
 

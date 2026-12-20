@@ -73,6 +73,7 @@ FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
         ("masking_noise", "Kulaklıkta maskeleme gürültüsü çal", "bool"),
         ("masking_noise_type", "Maskeleme gürültüsü türü", "noise_type"),
         ("masking_noise_volume", "Maskeleme gürültüsü ses seviyesi (0-1)", "float"),
+        ("masking_noise_trials_only", "Gürültü sadece denemeler sırasında", "bool"),
         ("ideal_finger_speed_mm_s", "İdeal parmak hızı (mm/s)", "float"),
         ("ideal_speed_tolerance_pct", "İdeal hız toleransı (oran)", "float"),
         ("record_main_trace", "Ana deney hareket kaydı", "bool"),
@@ -187,6 +188,9 @@ FIELD_HELP: dict[str, str] = {
     "masking_noise_type": "white: varsayılan; düz spektrum, laboratuvar makalelerindeki gibi. brown: "
     "Eylül şartnamesindeki koyu, uğultulu ses. İkisi aynı tepe seviyesine ayarlanır ama white yaklaşık "
     "10 dB daha yüksek ve sert duyulur: türü değiştirince seviyeyi kulaklıkla tekrar kontrol edin.",
+    "masking_noise_trials_only": "Açık (varsayılan): gürültü sadece katılımcı çubukları keşfederken, yani "
+    "denemenin başından cevaba kadar çalar; sesli cümleler, geri bildirim ve geçişler gürültüsüz duyulur. "
+    "Kapalı: oturum boyunca kesintisiz çalar.",
     "masking_noise_volume": "Maskeleme gürültüsünün kanal seviyesi, 0-1 arası. 0.30 ile başlayın; cevap "
     "sesi ve konuşma hâlâ rahat duyulmalı, cihazın tıkırtısı duyulmamalı. Tür değişince yeniden "
     "kontrol edin.",

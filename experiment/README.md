@@ -1015,7 +1015,8 @@ The participant is blindfolded (or blind) and the operator does not talk during 
 | When | What |
 | --- | --- |
 | Practice starts | "Practice begins." (with spoken feedback on: "... After each answer you will hear whether it was correct.") |
-| Each trial starts | two short equal pips (C5) |
+| Each trial starts | two short equal pips (C5), and the masking noise fades in (40 ms) |
+| The participant explores | the masking noise only; with `masking_noise_trials_only: true` (default) it plays only from the trial's start to its answer, timeout or stop, so no sentence or feedback is spoken over it |
 | An answer is recorded | the rising response blip; in practice also "Correct" / "Incorrect" |
 | Time runs out | the soft falling timeout chime (no warning before it: nothing interrupts the participant while exploring) |
 | Practice is repeated | "The practice block will be repeated." |

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import pygame
 
-from . import audio_cues, display
+from . import audio_cues, display, masking_noise
 from .calibration import DisplayCalibration
 from .config import ExperimentConfig
 from .constant_stimuli import TrialSpec
@@ -122,7 +122,17 @@ def _taller_side(spec: TrialSpec) -> str:
     return spec.reference_side
 
 
-def run_trial(
+def run_trial(*args, **kwargs) -> TrialResult | TrialTimeout | TrialAborted:
+    """One trial with the masking noise around it: in trials-only mode it plays from the trial's start until its
+    answer, timeout or abort (``_run_trial`` stops it already at the answer, before any spoken feedback)."""
+    masking_noise.trial_started()
+    try:
+        return _run_trial(*args, **kwargs)
+    finally:
+        masking_noise.trial_ended()
+
+
+def _run_trial(
     screen: pygame.Surface,
     clock: pygame.time.Clock,
     calibration: DisplayCalibration,
@@ -213,6 +223,7 @@ def run_trial(
                 if response is not None:
                     renderer.finish("response", now)
                     tracker.finish(now)
+                    masking_noise.trial_ended()  # before the response cue and any spoken feedback
                     # Same cue whether the answer was right or wrong: it marks
                     # "recorded, moving on", not correctness.
                     audio_cues.play_response_cue()

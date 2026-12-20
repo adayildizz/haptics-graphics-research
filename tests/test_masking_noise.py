@@ -81,3 +81,49 @@ def test_unknown_noise_kind_is_rejected():
     # start() refuses it before touching the audio device.
     with pytest.raises(ValueError, match="pink"):
         masking_noise.start(0.3, kind="pink")
+
+
+class _FakeChannel:
+    def __init__(self):
+        self.calls = []
+
+    def play(self, sound, loops=0, fade_ms=0):
+        self.calls.append(("play", fade_ms))
+
+    def fadeout(self, ms):
+        self.calls.append(("fadeout", ms))
+
+
+def test_in_trials_only_mode_the_noise_plays_from_a_trials_start_to_its_end(monkeypatch):
+    from experiment import masking_noise
+
+    channel = _FakeChannel()
+    monkeypatch.setattr(masking_noise, "_channel", channel)
+    monkeypatch.setattr(masking_noise, "_sound", object())
+    monkeypatch.setattr(masking_noise, "_trials_only", True)
+    masking_noise.trial_started()
+    masking_noise.trial_ended()
+    assert channel.calls == [("play", masking_noise.TRIAL_FADE_MS), ("fadeout", masking_noise.TRIAL_FADE_MS)]
+
+
+def test_in_whole_session_mode_trials_leave_the_noise_alone(monkeypatch):
+    from experiment import masking_noise
+
+    channel = _FakeChannel()
+    monkeypatch.setattr(masking_noise, "_channel", channel)
+    monkeypatch.setattr(masking_noise, "_sound", object())
+    monkeypatch.setattr(masking_noise, "_trials_only", False)
+    masking_noise.trial_started()
+    masking_noise.trial_ended()
+    assert channel.calls == []
+
+
+def test_the_noise_stops_at_the_answer_before_any_spoken_feedback(monkeypatch):
+    """run_trial ends the noise before the response cue; the wrapper ends it again on every other way out."""
+    import inspect
+
+    from experiment import trial
+
+    source = inspect.getsource(trial._run_trial)
+    assert source.index("masking_noise.trial_ended()") < source.index("audio_cues.play_response_cue()")
+    assert source.index("audio_cues.play_response_cue()") < source.index("feedback_speaker(")

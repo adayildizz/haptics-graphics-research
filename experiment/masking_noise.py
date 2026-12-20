@@ -124,12 +124,18 @@ def render_noise(
     raise ValueError(f"unknown masking noise type {kind!r}; expected one of {MASKING_NOISE_TYPES}")
 
 
-def start(volume: float, kind: str = "white") -> bool:
+TRIAL_FADE_MS = 40  # fade in at a trial's start and out at its end, so the noise never clicks on or off
+_trials_only = False
+
+
+def start(volume: float, kind: str = "white", trials_only: bool = False) -> bool:
     """Start looping the noise on a reserved channel. Returns False if audio is unavailable.
 
-    If the noise is already running only its level changes.
+    With ``trials_only`` the noise is prepared but stays silent until ``trial_started``, and goes quiet again at
+    ``trial_ended``. If the noise is already running only its level changes.
     """
-    global _channel, _sound
+    global _channel, _sound, _trials_only
+    _trials_only = trials_only
     if kind not in MASKING_NOISE_TYPES:
         raise ValueError(f"unknown masking noise type {kind!r}; expected one of {MASKING_NOISE_TYPES}")
     if _channel is not None:
@@ -149,13 +155,34 @@ def start(volume: float, kind: str = "white") -> bool:
         _sound = pygame.mixer.Sound(buffer=render_noise(kind, sample_rate, abs(channels)).tobytes())
         _channel = pygame.mixer.Channel(0)
         _channel.set_volume(max(0.0, min(1.0, volume)))
-        _channel.play(_sound, loops=-1)
+        if not trials_only:
+            _channel.play(_sound, loops=-1)
         return True
     except (pygame.error, ValueError) as exc:
         print(f"Masking noise unavailable ({exc}).")
         _channel = None
         _sound = None
         return False
+
+
+def trial_started() -> None:
+    """In trials-only mode: fade the noise in as a trial starts. Otherwise nothing (it is already playing)."""
+    if not _trials_only or _channel is None or _sound is None:
+        return
+    try:
+        _channel.play(_sound, loops=-1, fade_ms=TRIAL_FADE_MS)
+    except pygame.error:
+        pass
+
+
+def trial_ended() -> None:
+    """In trials-only mode: fade the noise out once the trial has its answer (or ends otherwise)."""
+    if not _trials_only or _channel is None:
+        return
+    try:
+        _channel.fadeout(TRIAL_FADE_MS)
+    except pygame.error:
+        pass
 
 
 def stop() -> None:

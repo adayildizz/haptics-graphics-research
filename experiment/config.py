@@ -140,6 +140,9 @@ class ExperimentConfig:
     masking_noise: bool = True
     masking_noise_type: str = "white"  # "white" | "brown" (MASKING_NOISE_TYPES)
     masking_noise_volume: float = 0.30
+    # True: the noise plays only while a trial runs (the participant exploring), and is silent during spoken
+    # sentences, feedback and transitions (Ada, 20 Dec). False: the whole session, as before.
+    masking_noise_trials_only: bool = True
 
     # Display
     blind_test_mode: bool = False  # hide the bars/columns entirely; find them by touch only
