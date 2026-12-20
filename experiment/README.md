@@ -995,11 +995,13 @@ continues with the next attempt in chronological order.
 
 ## Starting a session
 
-Each participant does two sessions, in this order: EA only, then EA plus the wrist cue. Start each with one command from the repository root:
+Each participant does two sessions: EA only, and EA plus the top-edge cue (the order is an open design decision). In the lab, double-click `Deneyi Baslat.bat` in the repository folder (`Deneyi Baslat.command` on a Mac), or run `python -m experiment.lab`. It opens one small window: participant code, condition, exploring hand, a readiness list (earlier sessions of this participant, calibration file, NI card, ESP32 on USB for the cue condition) and a START button that stays grey while a check is red. After the session the window comes back with the number of main trials and the percent correct. The full form (`python -m experiment.gui`) is behind "Gelişmiş ayarlar" and is only for rig checks and pilots.
+
+The same thing from a terminal, one command per session:
 
 ```bash
-python -m experiment.start P01 ea
-python -m experiment.start P01 cue
+python -m experiment.start P01 ea --hand right
+python -m experiment.start P01 cue --hand right
 ```
 
 The design comes from `configs/session.yaml` (base 100 mm, width 20 mm, force sensor on; the levels are not final). The command changes only `participant_id` and `cue_enabled` (`ea`: off, `cue`: on), so the two sessions cannot differ in anything else; the condition is saved in the session's config snapshot as `cue_enabled`.

@@ -39,16 +39,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("participant", help="Participant ID, e.g. P01.")
     parser.add_argument("condition", choices=sorted(CONDITIONS), help="ea: cue off; cue: cue on.")
     parser.add_argument("--config", type=Path, default=SESSION_CONFIG, help="Design file (default: %(default)s).")
+    parser.add_argument("--hand", choices=("left", "right"), help="The participant's exploring hand.")
     parser.add_argument("--windowed", action="store_true", help="Use a debug window instead of fullscreen.")
     parser.add_argument("--yes", action="store_true", help="Start without waiting for Enter.")
     return parser.parse_args(argv)
 
 
-def session_config(path: Path, participant: str, condition: str) -> ExperimentConfig:
-    """The design file with only the participant and the cue set from the command."""
+def session_config(path: Path, participant: str, condition: str, hand: str | None = None) -> ExperimentConfig:
+    """The design file with only the participant, the cue (and, if given, the exploring hand) set from the command."""
     if not participant.strip():
         raise ValueError("the participant ID must not be empty")
-    return replace(load_experiment_config(path), participant_id=participant, cue_enabled=CONDITIONS[condition])
+    cfg = replace(load_experiment_config(path), participant_id=participant, cue_enabled=CONDITIONS[condition])
+    return cfg if hand is None else replace(cfg, dominant_hand=hand)
 
 
 def main_trial_count(cfg: ExperimentConfig) -> tuple[int, int]:
@@ -90,6 +92,7 @@ def summary(cfg: ExperimentConfig, condition: str) -> str:
     lines = [
         ("Participant", cfg.participant_id),
         ("Condition", f"{condition} ({'EA plus wrist cue' if cfg.cue_enabled else 'EA only'})"),
+        ("Exploring hand", cfg.dominant_hand or "NOT SET (use --hand left|right)"),
         ("Base height", f"{cfg.base_height_mm:g} mm"),
         ("Bar width", f"{cfg.bar_width_mm:g} mm"),
         ("Levels", levels),
@@ -120,7 +123,7 @@ def launch(cfg: ExperimentConfig, windowed: bool) -> int:
 def run(argv: list[str] | None = None, data_dir: Path = data_logger.DATA_DIR) -> int:
     args = parse_args(argv)
     try:
-        cfg = session_config(args.config, args.participant, args.condition)
+        cfg = session_config(args.config, args.participant, args.condition, args.hand)
     except (OSError, ValueError, TypeError) as exc:
         print(f"ERROR: cannot use {args.config}: {exc}")
         return 2
