@@ -148,3 +148,19 @@ def test_a_set_taller_than_the_glass_is_refused(tmp_path, monkeypatch):
     monkeypatch.setitem(start.LEVEL_SETS, "huge", 0.50)
     with pytest.raises(ValueError, match="glass"):
         start.session_config(start.SESSION_CONFIG, "P01", "ea", levels="huge")
+
+
+@pytest.mark.parametrize(
+    "name, practice",
+    [("normal", [20, 30]), ("dar", [10, 15]), ("cok-dar", [8, 12]), ("genis", [26.7, 40])],
+)
+def test_practice_follows_the_level_set(name, practice):
+    """Practice uses the set's two easiest magnitudes, both signs, 4 trials each."""
+    cfg = start.session_config(start.SESSION_CONFIG, "P01", "ea", levels=name)
+    trials = constant_stimuli.build_practice_sequence(cfg, random.Random(1))
+    counts = {}
+    for spec in trials:
+        key = round(spec.level_pct * 100, 1)
+        counts[key] = counts.get(key, 0) + 1
+    assert sorted(counts) == sorted([-m for m in practice] + practice)
+    assert set(counts.values()) == {4}
