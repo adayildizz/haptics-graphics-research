@@ -87,6 +87,14 @@ def test_a_session_notes_its_force_file_card_hands_off_steps_and_reader_summary(
     assert "Force data saved" in capsys.readouterr().out
 
 
+def test_the_hands_off_step_speaks_before_the_window_and_after_it(quiet_screens):
+    said = []
+    force = ForceSession(force_config(), None, Path("unused.sqlite3"))
+    force.add_hands_off = lambda block, start, end: said.append(("window", block))
+    assert main_module.hands_off_step(None, force, "main", said.append)
+    assert said == [main_module.HANDS_OFF_SPEECH, ("window", "main"), main_module.HANDS_ON_SPEECH]
+
+
 def test_the_operator_can_leave_during_a_hands_off_step(monkeypatch, quiet_screens):
     escape = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)
     monkeypatch.setattr(pygame.event, "get", lambda: [escape])

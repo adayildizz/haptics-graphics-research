@@ -18,6 +18,7 @@ import time
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any, TYPE_CHECKING
 
 from . import calibration as calibration_module
@@ -96,17 +97,27 @@ def wait_for_continue_or_exit(screen, message: str) -> bool:
                     return True
 
 
-def hands_off_step(screen, force: ForceSession, block: str) -> bool:
+# Spoken to the blindfolded participant around each hands-off step: the operator does not talk to the participant.
+HANDS_OFF_SPEECH = "Please lift your hand off the screen."
+HANDS_ON_SPEECH = "Thank you. You can touch the screen again."
+
+
+def hands_off_step(screen, force: ForceSession, block: str, speak: Callable[[str], object] | None = None) -> bool:
     """With the force sensor, right before a block: hands off the glass for ``force_zero_s``, counted down.
 
-    The operator starts it with the continue key of the screen before, so the hands are already off. Only the
-    window's start and end are noted (``ForceSession.add_hands_off``); the zero is computed afterwards from the
-    quietest 0.5 s inside it. Returns False if the operator exits instead.
+    The participant is blindfolded and the operator does not speak, so with ``speak`` (the system voice, waiting
+    until it has finished) the step first says ``HANDS_OFF_SPEECH`` and, after the window, ``HANDS_ON_SPEECH``.
+    The window starts only once the first sentence has been spoken. Only the window's start and end are noted
+    (``ForceSession.add_hands_off``); the zero is computed afterwards from the quietest 0.5 s inside it. Returns
+    False if the operator exits instead.
     """
     import pygame
 
     from . import display
 
+    if speak is not None:
+        display.draw_break(screen, "Hands off the screen", hint="Zeroing the force sensor.")
+        speak(HANDS_OFF_SPEECH)
     start = time.perf_counter()
     end = start + force.zero_s
     shown = None
@@ -120,7 +131,20 @@ def hands_off_step(screen, force: ForceSession, block: str) -> bool:
             shown = left
         pygame.time.wait(10)
     force.add_hands_off(block, start, now)
+    if speak is not None:
+        speak(HANDS_ON_SPEECH)
     return True
+
+
+def hands_off_speaker() -> Callable[[str], object] | None:
+    """The system voice for the hands-off sentences, waiting until each is spoken; None if there is no voice."""
+    from .speed_coach import SystemVoice
+
+    voice = SystemVoice()
+    if not voice.available:
+        print("WARNING: no system voice; the hands-off steps are shown on screen only.")
+        return None
+    return lambda message: voice.speak(message, wait=True)
 
 
 def start_force_sensor(screen, force: ForceSession) -> bool:
@@ -247,6 +271,7 @@ def run_constant_stimuli(
     import random
 
     rng = random.Random(seed)
+    hands_off_speak = hands_off_speaker() if force is not None else None
 
     if cfg.n_practice_trials > 0:
         from .speed_coach import PRACTICE_INSTRUCTION, PracticeSpeedCoach, SystemVoice
@@ -274,7 +299,7 @@ def run_constant_stimuli(
                 f"Practice trials (feedback on). Pass mark {required}/{cfg.n_practice_trials}.",
             ):
                 return
-            if force is not None and not hands_off_step(screen, force, "practice"):
+            if force is not None and not hands_off_step(screen, force, "practice", hands_off_speak):
                 return
             if voice_ok and cfg.practice_voice_feedback:
                 voice.speak(PRACTICE_INSTRUCTION, wait=True)
@@ -367,7 +392,7 @@ def run_constant_stimuli(
 
     if not wait_for_continue_or_exit(screen, "Main block. No feedback unless configured."):
         return
-    if force is not None and not hands_off_step(screen, force, "main"):
+    if force is not None and not hands_off_step(screen, force, "main", hands_off_speak):
         return
 
     pending_trials = constant_stimuli.build_schedule(cfg, seed)
