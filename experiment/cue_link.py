@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import math
+import re
 import statistics
 import sys
 import threading
 import time
 from dataclasses import dataclass
 from typing import Protocol
+
+from .config import check_cue_pattern, cue_pattern_total_ms
 
 CONNECTIONS = ("usb", "bluetooth")
 DEVICE_NAME = "EA-CUE"
@@ -25,12 +29,129 @@ SCAN_TIMEOUT_S = 10.0
 RETRY_S = 2.0
 MAX_AGE_S = 0.1  # a message still unsent after this long is dropped: its pulse would be felt in the wrong place
 POLL_S = 0.5  # how often a quiet link checks that it is still connected
+REPLY_TIMEOUT_S = 0.5  # USB: how long to wait for the ESP32's answer to a PATTERN line
 
 
 def message_for(bar: str, direction: str) -> str:
     """The text the ESP32 expects for a top-edge crossing: ENTER_LEFT, EXIT_LEFT, ENTER_RIGHT or EXIT_RIGHT."""
     verb = {"entering": "ENTER", "leaving": "EXIT"}[direction]
     return f"{verb}_{bar.upper()}"
+
+
+@dataclass(frozen=True)
+class CuePattern:
+    """The pulse pattern the ESP32 plays for each cue; checked against the firmware's limits (config.CUE_*)."""
+
+    frequency_hz: float
+    pulse_count: int
+    pulse_ms: float
+    gap_ms: float  # between two pulses; not used when there is one
+    amplitude: float  # fraction of the amplifier's full scale
+
+    def __post_init__(self) -> None:
+        check_cue_pattern(self.frequency_hz, self.pulse_count, self.pulse_ms, self.gap_ms, self.amplitude)
+
+    @classmethod
+    def from_config(cls, cfg) -> CuePattern:
+        return cls(cfg.cue_frequency_hz, cfg.cue_pulse_count, cfg.cue_pulse_ms, cfg.cue_gap_ms, cfg.cue_amplitude)
+
+    @property
+    def total_ms(self) -> float:
+        return cue_pattern_total_ms(self.pulse_count, self.pulse_ms, self.gap_ms)
+
+    @property
+    def values(self) -> str:
+        """The five values in the PATTERN line's order: "200 2 25 30 0.2"."""
+        return f"{self.frequency_hz:g} {self.pulse_count} {self.pulse_ms:g} {self.gap_ms:g} {self.amplitude:g}"
+
+    @property
+    def line(self) -> str:
+        """The text that sets this pattern on the ESP32 (without the newline): "PATTERN 200 2 25 30 0.2"."""
+        return f"PATTERN {self.values}"
+
+    def short(self) -> str:
+        """For the start screen: "2 x 25 ms at 200 Hz, 0.2"."""
+        return f"{self.pulse_count} x {self.pulse_ms:g} ms at {self.frequency_hz:g} Hz, {self.amplitude:g}"
+
+    def long(self) -> str:
+        """For the console: "2 x 25 ms, 30 ms apart, at 200 Hz, amplitude 0.2 (80 ms in all)"."""
+        apart = f", {self.gap_ms:g} ms apart," if self.pulse_count > 1 else ""
+        return (
+            f"{self.pulse_count} x {self.pulse_ms:g} ms{apart} at {self.frequency_hz:g} Hz, "
+            f"amplitude {self.amplitude:g} ({self.total_ms:g} ms in all)"
+        )
+
+
+# The pattern currently in the firmware, and a single longer, lower pulse: the try-out's two candidates by default.
+TRY_CANDIDATES = (CuePattern(200.0, 2, 25.0, 30.0, 0.2), CuePattern(150.0, 1, 40.0, 0.0, 0.2))
+
+# What became of a PATTERN line (PatternStatus.state).
+PATTERN_NOT_SENT = "not sent"  # not connected yet
+PATTERN_CONFIRMED = "confirmed"  # the ESP32 answered PATTERN OK with the values sent
+PATTERN_ERROR = "error"  # the ESP32 answered PATTERN ERROR (or confirmed other values); it keeps the pattern it had
+PATTERN_IGNORED = "ignored"  # the ESP32 reported the line as unknown: old firmware, which plays its built-in pattern
+PATTERN_NO_REPLY = "no reply"  # nothing came back over USB in time: old firmware, most likely
+PATTERN_UNCHECKED = "unchecked"  # sent over Bluetooth, where the ESP32's answer goes to its serial monitor only
+
+_PATTERN_OK = re.compile(r"PATTERN OK (\S+) (\S+) (\S+) (\S+) (\S+) \((\S+) ms\)")
+
+
+@dataclass(frozen=True)
+class PatternStatus:
+    state: str  # one of PATTERN_*
+    detail: str = ""  # the ESP32's answer, or why there is none
+
+    @property
+    def confirmed(self) -> bool:
+        return self.state == PATTERN_CONFIRMED
+
+    def label(self) -> str:
+        """For the start screen."""
+        return {
+            PATTERN_NOT_SENT: "not sent yet",
+            PATTERN_CONFIRMED: "confirmed",
+            PATTERN_ERROR: "REFUSED by the ESP32",
+            PATTERN_IGNORED: "NOT confirmed (old firmware?)",
+            PATTERN_NO_REPLY: "NOT confirmed (old firmware?)",
+            PATTERN_UNCHECKED: "not confirmed (Bluetooth gives no reply)",
+        }[self.state]
+
+    def explanation(self) -> str:
+        """For the console: what the ESP32 is playing as a result."""
+        return {
+            PATTERN_NOT_SENT: "not sent yet; it is sent when the ESP32 connects",
+            PATTERN_CONFIRMED: "confirmed by the ESP32",
+            PATTERN_ERROR: f"REFUSED by the ESP32 ({self.detail}); it keeps the pattern it had",
+            PATTERN_IGNORED: "NOT confirmed: the ESP32 ignored the line (old firmware); it plays its built-in pattern",
+            PATTERN_NO_REPLY: "NOT confirmed: no reply (old firmware?); the ESP32 then plays its built-in pattern",
+            PATTERN_UNCHECKED: "sent over Bluetooth, not confirmed (the ESP32's answer goes to its serial monitor)",
+        }[self.state]
+
+
+def is_pattern_reply(line: str) -> bool:
+    """Whether a line from the ESP32 answers a PATTERN line: PATTERN OK / ERROR, or old firmware's "ignored"."""
+    return line.startswith(("PATTERN OK", "PATTERN ERROR", 'ignored (usb): "PATTERN', "ignored (usb): line too long"))
+
+
+def parse_pattern_reply(reply: str | None, sent: CuePattern) -> PatternStatus:
+    """What the ESP32's answer (None: no answer in time) says about the pattern ``sent``."""
+    if reply is None:
+        return PatternStatus(PATTERN_NO_REPLY, "no answer in time")
+    if reply.startswith("PATTERN ERROR"):
+        return PatternStatus(PATTERN_ERROR, reply[len("PATTERN ERROR") :].strip() or reply)
+    if reply.startswith("ignored"):
+        return PatternStatus(PATTERN_IGNORED, reply)
+    match = _PATTERN_OK.fullmatch(reply)
+    if match is None:
+        return PatternStatus(PATTERN_ERROR, f"unexpected answer: {reply}")
+    try:
+        echoed = [float(value) for value in match.groups()[:5]]
+    except ValueError:
+        return PatternStatus(PATTERN_ERROR, f"unexpected answer: {reply}")
+    expected = [sent.frequency_hz, sent.pulse_count, sent.pulse_ms, sent.gap_ms, sent.amplitude]
+    if not all(math.isclose(a, b, rel_tol=1e-4, abs_tol=1e-6) for a, b in zip(echoed, expected)):
+        return PatternStatus(PATTERN_ERROR, f"the ESP32 confirmed other values: {reply}")
+    return PatternStatus(PATTERN_CONFIRMED, reply)
 
 
 @dataclass(frozen=True)
@@ -45,6 +166,8 @@ class CueRecord:
 
 
 class Transport(Protocol):
+    reads_replies: bool  # whether send_pattern can read the ESP32's answer
+
     @property
     def is_connected(self) -> bool: ...
 
@@ -52,11 +175,27 @@ class Transport(Protocol):
 
     async def write(self, data: bytes) -> None: ...
 
+    async def send_pattern(self, data: bytes, reply_timeout_s: float) -> str | None:
+        """Write a PATTERN line; the ESP32's answer to it, or None if none came (or none can be read)."""
+        ...
+
     async def disconnect(self) -> None: ...
+
+
+async def set_pattern(
+    transport: Transport, pattern: CuePattern, reply_timeout_s: float = REPLY_TIMEOUT_S
+) -> PatternStatus:
+    """Send ``pattern`` over a connected ``transport`` and say what became of it."""
+    reply = await transport.send_pattern(f"{pattern.line}\n".encode("ascii"), reply_timeout_s)
+    if not transport.reads_replies:
+        return PatternStatus(PATTERN_UNCHECKED)
+    return parse_pattern_reply(reply, pattern)
 
 
 class BleakTransport:
     """The ESP32 over Bluetooth LE, found by its advertised name."""
+
+    reads_replies = False  # the ESP32 answers a PATTERN line on its serial monitor only
 
     def __init__(self, device_name: str = DEVICE_NAME, scan_timeout_s: float = SCAN_TIMEOUT_S) -> None:
         self.device_name = device_name
@@ -81,6 +220,11 @@ class BleakTransport:
         # Without response: the PC does not wait for the ESP32 to acknowledge each message.
         await self._client.write_gatt_char(CUE_UUID, data, response=False)
 
+    async def send_pattern(self, data: bytes, reply_timeout_s: float) -> str | None:
+        # With response: the write is acknowledged, and a line longer than one packet is still delivered whole.
+        await self._client.write_gatt_char(CUE_UUID, data, response=True)
+        return None
+
     async def disconnect(self) -> None:
         if self._client is not None:
             await self._client.disconnect()
@@ -96,6 +240,8 @@ def find_esp32_port(ports) -> str:
 
 class SerialTransport:
     """The ESP32 over the USB cable, as a serial port: ``port`` is a name such as COM5, or "auto" to find it."""
+
+    reads_replies = True
 
     def __init__(self, port: str = "auto") -> None:
         self.port = port
@@ -126,6 +272,24 @@ class SerialTransport:
         # The ESP32 answers with a log line per message; nothing here needs it, so it is discarded.
         self._serial.reset_input_buffer()
 
+    async def send_pattern(self, data: bytes, reply_timeout_s: float) -> str | None:
+        self._serial.reset_input_buffer()  # older log lines; the answer is the first reply-like line after the write
+        self._serial.write(data)
+        deadline = time.perf_counter() + reply_timeout_s
+        pending = b""
+        while time.perf_counter() < deadline:
+            chunk = self._serial.read(self._serial.in_waiting or 1)  # timeout 0: returns at once
+            if not chunk:
+                await asyncio.sleep(0.005)
+                continue
+            pending += chunk
+            while b"\n" in pending:
+                raw, pending = pending.split(b"\n", 1)
+                line = raw.decode("ascii", "replace").strip()
+                if is_pattern_reply(line):
+                    return line
+        return None
+
     async def disconnect(self) -> None:
         if self._serial is not None:
             self._serial.close()
@@ -151,12 +315,28 @@ class CueLink:
     Connects in the background and connects again after a drop. A message handed over while the link is down is
     not kept for later, and neither is one that could not be written within ``max_age_s``: a late pulse would be
     felt in the wrong place. Both are recorded with the reason instead.
+
+    With a ``pattern``, every connection starts by sending it, before any message: the link counts as connected
+    only once that is done. ``pattern_status`` says what became of the last one, and ``pattern_log`` keeps every
+    one. A pattern that is not confirmed does not stop the cue: the ESP32 then plays the pattern it has.
     """
 
-    def __init__(self, transport: Transport, *, retry_s: float = RETRY_S, max_age_s: float = MAX_AGE_S) -> None:
+    def __init__(
+        self,
+        transport: Transport,
+        *,
+        pattern: CuePattern | None = None,
+        retry_s: float = RETRY_S,
+        max_age_s: float = MAX_AGE_S,
+        reply_timeout_s: float = REPLY_TIMEOUT_S,
+    ) -> None:
         self._transport = transport
+        self._pattern = pattern
         self._retry_s = retry_s
         self._max_age_s = max_age_s
+        self._reply_timeout_s = reply_timeout_s
+        self.pattern_status = PatternStatus(PATTERN_NOT_SENT)
+        self._pattern_log: list[dict] = []
         self._loop = asyncio.new_event_loop()
         self._queue: asyncio.Queue | None = None
         self._stop: asyncio.Event | None = None
@@ -179,6 +359,11 @@ class CueLink:
 
     def wait_connected(self, timeout_s: float) -> bool:
         return self._connected.wait(timeout_s)
+
+    def pattern_log(self) -> list[dict]:
+        """One entry per connection: the PATTERN line, what became of it, and when (``at_s``, perf_counter)."""
+        with self._cond:
+            return [dict(entry) for entry in self._pattern_log]
 
     def send(self, message: str, now_s: float) -> None:
         """Hand one message over (without the newline); returns at once."""
@@ -240,6 +425,18 @@ class CueLink:
                 self.last_error = f"connect failed: {exc}"
                 await self._until_stop(asyncio.sleep(self._retry_s))
                 continue
+            if self._pattern is not None:
+                try:
+                    if not await self._until_stop(self._send_pattern()):
+                        break
+                except Exception as exc:
+                    self.last_error = f"pattern not sent: {exc}"
+                    try:
+                        await self._transport.disconnect()
+                    except Exception:
+                        pass
+                    await self._until_stop(asyncio.sleep(self._retry_s))
+                    continue
             self.last_error = None
             self._connected_since = time.perf_counter()
             self._connected.set()
@@ -265,6 +462,14 @@ class CueLink:
             return False
         task.result()  # raises what the awaitable raised
         return True
+
+    async def _send_pattern(self) -> None:
+        status = await set_pattern(self._transport, self._pattern, self._reply_timeout_s)
+        entry = {"line": self._pattern.line, "state": status.state, "detail": status.detail}
+        entry["at_s"] = time.perf_counter()
+        with self._cond:
+            self._pattern_log.append(entry)
+        self.pattern_status = status
 
     async def _serve(self) -> None:
         stop = asyncio.ensure_future(self._stop.wait())
@@ -301,11 +506,7 @@ class CueLink:
             self._record(CueRecord(message, queued_s, None, None, reason))
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="python -m experiment.cue_link",
-        description="Send test cues to the ESP32. The Haptuator should pulse once per message.",
-    )
+def _add_link_arguments(parser: argparse.ArgumentParser) -> None:
     link_choice = parser.add_mutually_exclusive_group()
     link_choice.add_argument("--usb", dest="connection", action="store_const", const="usb", help="over the USB cable")
     link_choice.add_argument(
@@ -314,9 +515,115 @@ def main(argv: list[str] | None = None) -> int:
     parser.set_defaults(connection="usb")
     parser.add_argument("--port", default="auto", help="USB: the serial port, e.g. COM5 (default: find it)")
     parser.add_argument("--device", default=DEVICE_NAME, help="Bluetooth: the ESP32's name")
+    parser.add_argument("--connect-timeout-s", type=float, default=20.0)
+
+
+def parse_pattern(text: str) -> CuePattern:
+    """A --pattern value: "frequency_hz,pulse_count,pulse_ms,gap_ms,amplitude", e.g. "200,2,25,30,0.2"."""
+    parts = [part.strip() for part in text.split(",")]
+    if len(parts) != 5:
+        raise argparse.ArgumentTypeError(
+            f"{text!r}: expected five values, frequency_hz,pulse_count,pulse_ms,gap_ms,amplitude"
+        )
+    try:
+        frequency_hz, pulse_ms, gap_ms, amplitude = (float(parts[i]) for i in (0, 2, 3, 4))
+        pulse_count = int(parts[1])
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r}: not numbers (pulse_count is a whole number)") from None
+    try:
+        return CuePattern(frequency_hz, pulse_count, pulse_ms, gap_ms, amplitude)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"{text!r}: {exc}") from None
+
+
+def parse_try_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="python -m experiment.cue_link try",
+        description=(
+            "Try pulse patterns on the Haptuator by feel, to choose the cue_* pattern settings. For each pattern: "
+            "send it to the ESP32, wait for its answer, then play it --repeat times, --pause seconds apart. "
+            "Nothing is restored afterwards: the ESP32 keeps the last pattern until it restarts, and every session "
+            "sends its own pattern (from its settings) when it connects. Close any serial monitor first."
+        ),
+    )
+    _add_link_arguments(parser)
+    parser.add_argument(
+        "--pattern",
+        type=parse_pattern,
+        action="append",
+        metavar="F,N,P,G,A",
+        help=(
+            "frequency_hz,pulse_count,pulse_ms,gap_ms,amplitude; give it once per pattern. Default: "
+            "200,2,25,30,0.2 (the current placeholder) and 150,1,40,0,0.2 (one 40 ms pulse at 150 Hz)"
+        ),
+    )
+    parser.add_argument("--repeat", type=int, default=3, help="times each pattern is played (default: 3)")
+    parser.add_argument("--pause", type=float, default=1.5, help="seconds between two plays (default: 1.5)")
+    args = parser.parse_args(argv)
+    if args.repeat < 1:
+        parser.error("--repeat must be at least 1")
+    if args.pause < 0:
+        parser.error("--pause must not be negative")
+    if args.pattern is None:
+        args.pattern = list(TRY_CANDIDATES)
+    return args
+
+
+async def try_patterns(
+    transport: Transport, patterns: list[CuePattern], repeat: int, pause_s: float, connect_timeout_s: float
+) -> int:
+    """Send each pattern, then play it ``repeat`` times; 1 if the ESP32 refused or ignored one, else 0."""
+    try:
+        await asyncio.wait_for(transport.connect(), connect_timeout_s)
+    except Exception as exc:
+        print(f"FAIL: not connected ({str(exc) or 'timed out'})")
+        return 1
+    play = f"{message_for('left', 'entering')}\n".encode("ascii")  # any of the four messages plays the pattern
+    refused = 0
+    try:
+        for number, pattern in enumerate(patterns, 1):
+            status = await set_pattern(transport, pattern)
+            print(f"Pattern {number} of {len(patterns)}: {pattern.long()}. {status.explanation()}.")
+            if status.state in (PATTERN_IGNORED, PATTERN_NO_REPLY):
+                print("Stopped: this ESP32 does not take patterns. Put the new firmware on it first.")
+                return 1
+            if status.state == PATTERN_ERROR:
+                refused += 1
+                print("  Skipped.")
+                continue
+            print(f"  Playing it {repeat} times, {pause_s:g} s apart.")
+            for count in range(repeat):
+                await transport.write(play)
+                print(f"    {count + 1}/{repeat}")
+                await asyncio.sleep(pause_s)
+        print("Done. The ESP32 keeps the last pattern until it restarts; a session sends its own when it connects.")
+        return 1 if refused else 0
+    finally:
+        try:
+            await transport.disconnect()
+        except Exception:
+            pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["try"]:
+        args = parse_try_args(argv[1:])
+        print(f"Looking for the ESP32 over {describe(args.connection, args.port, args.device)} ...")
+        transport = transport_for(args.connection, args.port, args.device)
+        return asyncio.run(try_patterns(transport, args.pattern, args.repeat, args.pause, args.connect_timeout_s))
+
+    parser = argparse.ArgumentParser(
+        prog="python -m experiment.cue_link",
+        description=(
+            "Send test cues to the ESP32. The Haptuator should pulse once per message, with the pattern the ESP32 "
+            "has (this check sends none)."
+        ),
+        epilog="To try pulse patterns by feel: python -m experiment.cue_link try --help",
+    )
+    _add_link_arguments(parser)
     parser.add_argument("--count", type=int, default=10, help="messages to send")
     parser.add_argument("--interval-ms", type=float, default=500.0, help="time between messages")
-    parser.add_argument("--connect-timeout-s", type=float, default=20.0)
     args = parser.parse_args(argv)
 
     link = CueLink(transport_for(args.connection, args.port, args.device)).start()

@@ -2,10 +2,15 @@
 
 The ESP32 side of the top-edge cue (`TopEdgeCue` in `experiment/render_logic.py`). Each time the cue fires, that
 is, each time the finger crosses a bar's top edge (entering or leaving), the experiment PC sends one short text
-message. The ESP32 then plays a pulse on the **Haptuator Mark II** through a **MAX98357A** amplifier. On the PC,
-`experiment/cue_link.py` sends them during a session with `cue_enabled` set, and `python -m experiment.cue_link`
-sends test messages (`experiment/README.md`, *Top-edge cue (Haptuator)*). A phone can send them too, over
-Bluetooth (see the check at the end).
+message. The ESP32 then plays a pulse on the **Haptuator Mark II** through a **MAX98357A** amplifier. The PC also
+sets the pulse pattern, with a `PATTERN` line each time it connects (see *Pulse pattern* below). On the PC,
+`experiment/cue_link.py` sends them during a session with `cue_enabled` set, `python -m experiment.cue_link`
+sends test messages, and `python -m experiment.cue_link try` plays candidate patterns
+(`experiment/README.md`, *Top-edge cue (Haptuator)*). A phone can send them too, over Bluetooth (see the check at
+the end).
+
+**Re-flash the ESP32 once with this version** (*Setup and upload* below). An ESP32 with the earlier version
+ignores the `PATTERN` line and plays its built-in pattern; the PC then says the pattern is NOT confirmed.
 
 The board is an **ESP32-C3 Super Mini**. The PC connects to it directly, in one of two ways; the ESP32 always
 listens on both, and the PC's `cue_connection` setting picks one:
@@ -35,13 +40,70 @@ message per write, where the newline may be left out.
 | `ENTER_RIGHT` | the right bar, going down into the bar | plays the pulse |
 | `EXIT_RIGHT` | the right bar, going up out of the bar | plays the pulse |
 | no message | the finger stays on one side of the top edge, or leaves a bar through its side | nothing |
+| `PATTERN …` | sent by the PC right after it connects, before any other message | sets the pattern and answers |
 
 The PC sends at most one message per crossing. `TopEdgeCue` decides when: a bar is not re-armed until the finger
 is 3 mm away from its top edge, two messages are at least 100 ms apart, and a jump longer than 20 mm is taken as a
 lift, not a crossing. Anything else that arrives is ignored and reported on the serial monitor.
 
-There is no sequence number and no reply, so the PC cannot tell whether a message was lost. Latency is measured
-with the oscilloscope: GPIO 4 or the Haptuator signal against the EA signal.
+The four crossing messages have no sequence number and no reply, so the PC cannot tell whether one was lost.
+Latency is measured with the oscilloscope: GPIO 4 or the Haptuator signal against the EA signal. Only `PATTERN`
+gets a reply (below).
+
+## Pulse pattern
+
+The pattern is a number of sine bursts (pulses) with a gap between each two. Each pulse starts and ends with a
+smooth 5 ms ramp (`RAMP_MS`, fixed), so it does not click. The PC sets it with one text line, over USB or
+Bluetooth like the other messages:
+
+```
+PATTERN <frequency_hz> <pulse_count> <pulse_ms> <gap_ms> <amplitude>
+PATTERN 200 2 25 30 0.2
+```
+
+| Value | Allowed | |
+| --- | --- | --- |
+| `frequency_hz` | 90–1000 Hz | the Haptuator's rated range; the datasheet's response peaks near 110 Hz; above about 500 Hz it becomes audible |
+| `pulse_count` | 1–4 | a whole number |
+| `pulse_ms` | 10–100 ms | each pulse; at least the two 5 ms ramps |
+| `gap_ms` | 0–100 ms | between two pulses; not used when `pulse_count` is 1 |
+| `amplitude` | above 0, at most 0.2 | fraction of the amplifier's full scale (`AMPLITUDE_MAX`) |
+
+The whole pattern, `pulse_count × pulse_ms + (pulse_count − 1) × gap_ms`, may last at most 250 ms (what the
+sample buffer holds). The PC checks the same limits before it sends a pattern (`CUE_*` in `experiment/config.py`),
+and also that the pattern is shorter than the 100 ms (`cue_min_interval_ms`) that `TopEdgeCue` keeps between two
+messages, so one pattern ends before the next can start. Change the limits in both places together.
+
+The ESP32 answers on the serial port (the USB cable, and the serial monitor) with one line:
+
+- `PATTERN OK 200 2 25 30 0.2 (80 ms)`: the five values as it read them and the pattern's length. It plays this
+  pattern from the next message on.
+- `PATTERN ERROR <reason>`, for example `PATTERN ERROR amplitude must be above 0 and at most 0.2`: nothing
+  changes; the pattern it had stays.
+
+The PC reads this answer over USB. Over Bluetooth it cannot: the answer goes to the serial monitor only, and the PC
+reports the pattern as sent but not confirmed.
+
+The new pattern is built between two plays, never while one is playing, and takes effect in the order the lines
+arrived: a message sent after the `PATTERN` line plays the new pattern. Building takes some milliseconds, which is
+why the PC sends the pattern when it connects and not during a trial.
+
+Until a `PATTERN` line arrives, after every restart, the ESP32 plays its built-in pattern, `DEFAULT_PATTERN` at
+the top of the sketch: the same as before the `PATTERN` line existed. **These values are placeholders. Nothing is
+decided yet.** The PC's defaults (`cue_*` in `experiment/configs/default.yaml`) are the same.
+
+| Value | Built in | |
+| --- | --- | --- |
+| `frequency_hz` | 200 Hz | |
+| `pulse_count` | 2 | |
+| `pulse_ms` | 25 ms | |
+| `gap_ms` | 30 ms | |
+| `amplitude` | 0.2 | |
+
+The built-in pattern lasts 80 ms.
+
+**Amplitude limit.** `AMPLITUDE_MAX` is 0.2 for now. Raise it only after measuring the voltage across the Haptuator
+with the oscilloscope (at most **3.0 V**), and raise `CUE_AMPLITUDE_MAX` in `experiment/config.py` with it.
 
 ## Haptuator and amplifier
 
@@ -62,22 +124,10 @@ the MAX98357A.
 Leave the amplifier's GAIN and SD pins unconnected. To use other pins, change `I2S_BCLK_PIN`, `I2S_LRC_PIN` and
 `I2S_DIN_PIN` at the top of the sketch.
 
-The pattern is set at the top of the sketch. **These values are placeholders. Nothing is decided yet.**
-
-| Setting | Value | |
-| --- | --- | --- |
-| `PULSE_COUNT` | 2 | a double pulse, as the professor suggested |
-| `PULSE_MS` | 25 ms | each pulse |
-| `GAP_MS` | 30 ms | between the pulses |
-| `FREQUENCY_HZ` | 200 Hz | the datasheet's response peaks near 110 Hz; above 500 Hz it becomes audible |
-| `RAMP_MS` | 5 ms | smooth start and end of each pulse, so it does not click |
-| `AMPLITUDE` | 0.2 | fraction of the amplifier's full scale |
-
-The whole pattern lasts 80 ms. This is under the 100 ms that `TopEdgeCue` keeps between two messages, so one
-pattern ends before the next can start.
+The pulse pattern is set by the PC (*Pulse pattern* above).
 
 **Before putting the Haptuator on a finger:** play a pulse and measure the voltage across the Haptuator with the
-oscilloscope. Raise `AMPLITUDE` only while it stays under 3.0 V.
+oscilloscope. It must stay under 3.0 V; `AMPLITUDE_MAX` (0.2) is raised only after that check.
 
 ## Setup and upload on the lab PC (Windows, PowerShell)
 
@@ -113,8 +163,8 @@ arduino-cli upload -p $PORT --fqbn $FQBN firmware/esp32_cue
 arduino-cli monitor -p $PORT --config baudrate=115200
 ```
 
-The monitor should print `EA-CUE ready on USB and Bluetooth; Haptuator 2 x 25 ms at 200 Hz`. If it shows nothing,
-the line was probably printed before the monitor opened. Close the monitor with Ctrl+C. **It must be closed during
+The monitor should print `EA-CUE ready on USB and Bluetooth; pattern 200 2 25 30 0.2 (80 ms), until the PC sends
+PATTERN`. If it shows nothing, the line was probably printed before the monitor opened. Close the monitor with Ctrl+C. **It must be closed during
 a session over USB:** a serial port can be open in one program only.
 
 - **No port appears, or the upload cannot connect:** hold the **BOOT** button while plugging the USB cable in,
@@ -142,8 +192,14 @@ With the board plugged in and the serial monitor open (Arduino IDE, or `arduino-
 2. Expected: the Haptuator gives a double pulse, the LED lights briefly, and the monitor prints
    `EXIT_LEFT at … us via usb`.
 3. Send `HELLO`. Expected: `ignored (usb): "HELLO"`, and the Haptuator stays still.
+4. Send `PATTERN 150 1 40 0 0.2`. Expected: `PATTERN OK 150 1 40 0 0.2 (40 ms)`. Send `EXIT_LEFT` again: now a
+   single, longer pulse.
+5. Send `PATTERN 150 1 40 0 0.5`. Expected: `PATTERN ERROR amplitude must be above 0 and at most 0.2`, and the
+   next `EXIT_LEFT` still gives the single pulse.
+6. Send `PATTERN 200 2 25 30 0.2` to go back to the built-in pattern (or press RST).
 
-Close the monitor afterwards, before the PC check `python -m experiment.cue_link`.
+Close the monitor afterwards, before the PC checks `python -m experiment.cue_link` and
+`python -m experiment.cue_link try`.
 
 ## Check with a phone, over Bluetooth
 
@@ -155,12 +211,16 @@ With nRF Connect (Android or iOS):
    `EXIT_LEFT at … us via bluetooth`.
 4. Write `ENTER_RIGHT`. Expected: the same, with `ENTER_RIGHT at … us via bluetooth`.
 5. Write `HELLO`. Expected: `ignored (bluetooth): "HELLO"`, and the Haptuator stays still.
+6. Write `PATTERN 150 1 40 0 0.2` (as a write request, with response). Expected: the serial monitor prints
+   `PATTERN OK 150 1 40 0 0.2 (40 ms)`, and the next `EXIT_LEFT` gives a single pulse.
 
 Disconnect the phone afterwards: the ESP32 takes one Bluetooth connection at a time.
 
 ## Not done yet
 
-- Choosing the pulse pattern and the amplitude.
+- Choosing the pulse pattern and the amplitude (`python -m experiment.cue_link try` is for that).
+- Trying the `PATTERN` line on the ESP32 itself. The sketch compiles, and its parsing and pattern building were
+  run on a computer, but not yet on the board, the amplifier and the Haptuator.
 - Trying the PC side with the ESP32. It is written, but so far tested only against fake USB and Bluetooth links.
 - For Bluetooth: a request for a short connection interval. The PC (Windows) picks the interval, and the latency
   measurement will show whether asking for a shorter one is worth it.

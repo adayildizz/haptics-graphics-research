@@ -158,3 +158,92 @@ def test_the_force_settings_agree_with_the_reader_and_the_zero():
 
     assert set(config.FORCE_TERMINALS) == set(force_daq._TERMINAL_NAMES)
     assert config.FORCE_QUIET_WINDOW_S == force_measure.QUIET_WINDOW_S
+
+
+# --- Haptuator pulse pattern (sent to the ESP32; firmware/esp32_cue) -----------------------------------------------
+
+FIRMWARE = "firmware/esp32_cue/esp32_cue.ino"
+
+
+def cue_config(**overrides) -> ExperimentConfig:
+    return ExperimentConfig(base_height_mm=10.0, bar_width_mm=10.0, **overrides)
+
+
+def test_the_cue_pattern_defaults_are_the_firmwares_built_in_pattern():
+    import re
+    from pathlib import Path
+
+    cfg = cue_config()
+    defaults = (cfg.cue_frequency_hz, cfg.cue_pulse_count, cfg.cue_pulse_ms, cfg.cue_gap_ms, cfg.cue_amplitude)
+    assert defaults == (200.0, 2, 25.0, 30.0, 0.2)  # the constants the firmware had before the PATTERN line
+    sketch = Path(FIRMWARE).read_text()
+    built_in = re.search(r"DEFAULT_PATTERN = \{([^}]*)\}", sketch).group(1)
+    assert tuple(float(value.strip().rstrip("f")) for value in built_in.split(",")) == defaults
+
+
+def test_the_cue_pattern_limits_match_the_firmware():
+    import re
+    from pathlib import Path
+
+    from experiment import config
+
+    sketch = Path(FIRMWARE).read_text()
+
+    def constant(name: str) -> float:
+        return float(re.search(rf"\b{name} = ([0-9.]+)f?;", sketch).group(1))
+
+    assert config.CUE_FREQUENCY_RANGE_HZ == (constant("MIN_FREQUENCY_HZ"), constant("MAX_FREQUENCY_HZ"))
+    assert config.CUE_PULSE_COUNT_RANGE == (1, constant("MAX_PULSE_COUNT"))
+    assert config.CUE_RAMP_MS == constant("RAMP_MS")
+    assert config.CUE_PULSE_MS_RANGE == (2 * constant("RAMP_MS"), constant("MAX_PULSE_MS"))
+    assert config.CUE_GAP_MS_RANGE == (0.0, constant("MAX_GAP_MS"))
+    assert config.CUE_PATTERN_MAX_MS == constant("MAX_PATTERN_MS")
+    assert config.CUE_AMPLITUDE_MAX == constant("AMPLITUDE_MAX") == 0.2
+
+
+def test_the_default_yaml_lists_the_cue_pattern():
+    import yaml
+
+    with open(DEFAULT_CONFIG) as handle:
+        raw = yaml.safe_load(handle)
+    keys = ("cue_frequency_hz", "cue_pulse_count", "cue_pulse_ms", "cue_gap_ms", "cue_amplitude")
+    assert tuple(raw[key] for key in keys) == (200.0, 2, 25.0, 30.0, 0.2)
+
+
+@pytest.mark.parametrize(
+    ("bad", "message"),
+    [
+        ({"cue_frequency_hz": 89.9}, "cue_frequency_hz"),
+        ({"cue_frequency_hz": 1000.1}, "cue_frequency_hz"),
+        ({"cue_frequency_hz": float("nan")}, "cue_frequency_hz"),
+        ({"cue_pulse_count": 0}, "cue_pulse_count"),
+        ({"cue_pulse_count": 5}, "cue_pulse_count"),
+        ({"cue_pulse_count": 2.0}, "cue_pulse_count"),
+        ({"cue_pulse_count": True}, "cue_pulse_count"),
+        ({"cue_pulse_ms": 9.9}, "cue_pulse_ms"),
+        ({"cue_pulse_ms": 100.1}, "cue_pulse_ms"),
+        ({"cue_gap_ms": -0.1}, "cue_gap_ms"),
+        ({"cue_gap_ms": 100.1}, "cue_gap_ms"),
+        ({"cue_amplitude": 0.0}, "cue_amplitude"),
+        ({"cue_amplitude": 0.21}, "cue_amplitude"),
+        # Longer than the firmware's buffer, even with a long enough interval.
+        ({"cue_pulse_count": 4, "cue_pulse_ms": 100.0, "cue_gap_ms": 100.0, "cue_min_interval_ms": 1000.0}, "250"),
+    ],
+)
+def test_the_cue_pattern_ranges_are_checked(bad, message):
+    with pytest.raises(ValueError, match=message):
+        cue_config(**bad)
+
+
+def test_the_cue_pattern_limits_themselves_are_accepted():
+    cue_config(cue_frequency_hz=90.0, cue_pulse_ms=10.0, cue_amplitude=0.2)
+    cue_config(cue_frequency_hz=1000.0, cue_pulse_count=1, cue_pulse_ms=99.0, cue_gap_ms=100.0)  # gap unused
+    cue_config(cue_pulse_count=4, cue_pulse_ms=40.0, cue_gap_ms=30.0, cue_min_interval_ms=300.0)  # 250 ms exactly
+
+
+def test_the_cue_pattern_must_end_before_the_next_can_start():
+    with pytest.raises(ValueError, match="shorter than cue_min_interval_ms"):
+        cue_config(cue_pulse_count=3)  # 3 x 25 + 2 x 30 = 135 ms, against 100 ms
+    with pytest.raises(ValueError, match="lasts 100 ms"):
+        cue_config(cue_pulse_ms=35.0)  # 2 x 35 + 30 = 100 ms: not shorter
+    cue_config(cue_pulse_count=3, cue_min_interval_ms=150.0)

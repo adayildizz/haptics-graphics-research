@@ -146,6 +146,26 @@ Haptuator signal against the EA signal.
   another name).
 - `--count` and `--interval-ms` change the defaults.
 
+This check sends no pattern: the Haptuator plays whatever pattern the ESP32
+has (its built-in one after a restart).
+
+To choose the pulse pattern by feel:
+
+```
+python -m experiment.cue_link try --port auto --pattern 200,2,25,30,0.2 --pattern 150,1,40,0,0.2 --repeat 3 --pause 1.5
+```
+
+Each `--pattern` is `frequency_hz,pulse_count,pulse_ms,gap_ms,amplitude`
+(the five `cue_*` pattern settings below, with the same limits). For each one
+in turn it sends the pattern, prints it with the ESP32's answer, and plays it
+`--repeat` times, `--pause` seconds apart. Without `--pattern` it tries those
+two: the current placeholder (a double 25 ms pulse at 200 Hz) and a single
+40 ms pulse at 150 Hz. It goes over USB unless `--bluetooth` is given, and
+stops if the ESP32 does not take patterns (the earlier firmware). It restores
+nothing afterwards: the ESP32 keeps the last pattern tried until it restarts,
+and every session sends its own pattern when it connects. Put the chosen values
+into the session's settings.
+
 ### Safety
 
 The output is switched off when a trial ends, when the session ends, when the
@@ -458,7 +478,7 @@ experiment/
 ├── stimulus.py          # Generator connection and the VISA write helpers
 ├── render_logic.py      # Pure render decisions: bars, the position rule, top-edge cue (no pygame, no VISA)
 ├── signal_scheduler.py  # The one thread that switches the output; watchdog; timing benchmark
-├── cue_link.py          # USB / Bluetooth link to the ESP32 that plays the top-edge cue; lab check
+├── cue_link.py          # USB / Bluetooth link to the ESP32 that plays the top-edge cue; lab check, pattern try-out
 ├── trial_render.py      # Per-trial glue: sample -> plan -> scheduler -> trace events
 ├── input_probe.py       # Rig check: position reports per second, and whether contact is reported
 ├── force_daq.py         # Force reader process: the NI card at 1 kHz, every sample to SQLite, newest in shared memory
@@ -808,8 +828,9 @@ bar's top edge, entering or leaving. The decision is `TopEdgeCue` in
 pulse as a text message (`ENTER_LEFT`, `EXIT_LEFT`, `ENTER_RIGHT`,
 `EXIT_RIGHT`) to an ESP32-C3, over the USB cable or over Bluetooth LE. The
 ESP32 plays the pattern on the Haptuator through a MAX98357A amplifier
-(`cue_link.py`, `firmware/esp32_cue/`). The pattern is set on the ESP32 and is still a
-placeholder. The rules:
+(`cue_link.py`, `firmware/esp32_cue/`). The PC sets the pulse pattern on the
+ESP32 each time it connects (the `cue_*` pattern settings below); the values are
+still placeholders. The rules:
 
 - **Detected, not predicted.** The crossing is found on the straight step
   between two samples, and the pulse fires at the sample that shows it. A pulse
@@ -849,17 +870,48 @@ which is a placeholder until the pulse pattern is chosen.
   have the port open;
 - `cue_device_name`: for Bluetooth, `EA-CUE`;
 - `cue_rearm_mm`, `cue_corner_mm`, `cue_jump_mm` and `cue_min_interval_ms`:
-  `d`, `c`, `J` and `min_interval`.
+  `d`, `c`, `J` and `min_interval`;
+- the pulse pattern: `cue_frequency_hz` (90–1000 Hz; above about 500 Hz it
+  becomes audible), `cue_pulse_count` (1–4), `cue_pulse_ms` (10–100 ms, each
+  pulse with a 5 ms ramp at each end), `cue_gap_ms` (0–100 ms, between two
+  pulses) and `cue_amplitude` (fraction of the amplifier's full scale, above 0
+  and at most 0.2 until the voltage across the Haptuator has been measured with
+  the oscilloscope; at most 3.0 V). Defaults: 200 Hz, 2 × 25 ms, 30 ms apart,
+  0.2, the firmware's built-in pattern. The whole pattern,
+  `cue_pulse_count × cue_pulse_ms + (cue_pulse_count − 1) × cue_gap_ms` (80 ms
+  by default), must be shorter than `cue_min_interval_ms` and at most 250 ms;
+  the config refuses anything else. **Not decided yet**: the try-out command
+  above, `python -m experiment.cue_link try`, is for choosing them.
 
 All of them are on the supervisor form as well.
 
 At the start, the session connects to the ESP32 and waits up to 15 s for it.
-The start screen ends with `Cue: connected.` or `Cue: NOT connected!`. Without
-a link the session runs on with EA only, and the link keeps trying in the
-background. Sending never holds up the trial loop. A message is dropped
-rather than sent late if the link is down, or if it is still waiting 100 ms
-after the trial loop handed it over: a late pulse would be felt in the wrong
-place.
+On every connection, the first thing it sends is the pattern, as a line
+`PATTERN 200 2 25 30 0.2` (the five values in that order;
+`firmware/esp32_cue/README.md`, *Pulse pattern*). Over USB it then waits up to
+0.5 s for the ESP32's answer, `PATTERN OK …` or `PATTERN ERROR <reason>`; the
+link counts as connected, and messages go out, only after that. The ESP32 must
+have been flashed once with the firmware that knows this line: the earlier
+firmware ignores it and plays its built-in pattern. The start screen gets a
+second line, for example
+`Cue: connected, pattern 2 x 25 ms at 200 Hz, 0.2 - confirmed.`, or
+`NOT confirmed (old firmware?)` when there was no answer (or the earlier
+firmware's `ignored` line), `REFUSED by the ESP32` after `PATTERN ERROR`, and
+over Bluetooth, which cannot read the answer, `not confirmed`. The
+console says the same at more length. A pattern that is not confirmed does not
+stop the cue. Without a link the start screen says `Cue: NOT connected!`; the
+session runs on with EA only, and the link keeps trying in the background.
+Sending never holds up the trial loop. A message is dropped rather than sent
+late if the link is down, or if it is still waiting 100 ms after the trial loop
+handed it over: a late pulse would be felt in the wrong place.
+
+The session record keeps the pattern: the five settings are in the config
+snapshot (`<session_id>_config.json`) and in the trace's session config like
+every other setting, and `cue_pattern_log` lists each connection's `PATTERN`
+line, what became of it (`state`: `confirmed`, `error`, `ignored`, `no reply` or
+`unchecked`), the ESP32's answer (`detail`) and when (`at_s`, on
+`time.perf_counter`). It is in the config snapshot as of the start screen, and
+in the trace's `trace_metadata`, written again at the end with any reconnection.
 
 The trace of each attempt gets:
 

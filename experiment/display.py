@@ -186,14 +186,19 @@ def draw_feedback(screen: pygame.Surface, correct: bool) -> None:
 
 
 def draw_break(screen: pygame.Surface, message: str, hint: str | None = None) -> None:
-    """A message screen; ``hint`` replaces the line under it, which by default says how to continue or exit."""
+    """A message screen; ``hint`` replaces the line under it, which by default says how to continue or exit.
+
+    ``message`` may have several lines ("\\n"): the last one sits where a one-line message does, the others above it.
+    """
     screen.fill(BACKGROUND)
     font = pygame.font.SysFont("Arial", 30, bold=True)
     subfont = pygame.font.SysFont("Arial", 22)
-    text = font.render(message, True, TEXT)
     if hint is None:
         hint = f"Press {CONTINUE_LABEL} to continue, or {EXIT_LABEL} to exit."
     hint_line = subfont.render(hint, True, MUTED)
-    screen.blit(text, text.get_rect(center=(screen.get_width() // 2, screen.get_height() // 2 - 24)))
+    for above, line in enumerate(reversed(message.split("\n"))):
+        text = font.render(line, True, TEXT)
+        y = screen.get_height() // 2 - 24 - above * font.get_linesize()
+        screen.blit(text, text.get_rect(center=(screen.get_width() // 2, y)))
     screen.blit(hint_line, hint_line.get_rect(center=(screen.get_width() // 2, screen.get_height() // 2 + 24)))
     pygame.display.flip()

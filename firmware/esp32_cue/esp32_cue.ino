@@ -4,8 +4,9 @@
 //
 // The PC sends one text line each time the finger crosses a bar's top edge: ENTER_LEFT, EXIT_LEFT, ENTER_RIGHT or
 // EXIT_RIGHT. On each one the ESP32 sends the pulse pattern to the amplifier over I2S, raises MARK_PIN (for the
-// oscilloscope), lights the board LED, and prints the message on the serial monitor. The pattern values are
-// placeholders until the lab chooses them. The wiring is in README.md.
+// oscilloscope), lights the board LED, and prints the message on the serial monitor. The PC sets the pattern with
+// one more line, PATTERN (see handlePattern); until one arrives, the ESP32 plays DEFAULT_PATTERN. The pattern values
+// are placeholders until the lab chooses them. The wiring is in README.md.
 //
 // Written for the ESP32-C3 Super Mini and the ESP32 Arduino core 3.x. On another board, check the pins and
 // LED_ACTIVE_LOW.
@@ -34,27 +35,48 @@ static const int I2S_LRC_PIN = 6;   // MAX98357A LRC
 static const int I2S_DIN_PIN = 7;   // MAX98357A DIN
 static constexpr uint32_t SAMPLE_RATE_HZ = 48000;
 
-// The pattern: PULSE_COUNT sine bursts of PULSE_MS each, GAP_MS apart, each starting and ending with a smooth
-// RAMP_MS ramp. Placeholders: a double pulse as the professor suggested, at 200 Hz. Nothing is decided yet.
-static constexpr float FREQUENCY_HZ = 200.0f;
-static constexpr int PULSE_COUNT = 2;
-static constexpr uint32_t PULSE_MS = 25;
-static constexpr uint32_t GAP_MS = 30;
-static constexpr uint32_t RAMP_MS = 5;
-// Fraction of the amplifier's full scale. Start low: measure the voltage across the Haptuator with the
-// oscilloscope and keep it under 3.0 V before raising this.
-static constexpr float AMPLITUDE = 0.2f;
+// The pattern: pulseCount sine bursts of pulseMs each, gapMs apart, each starting and ending with a smooth RAMP_MS
+// ramp. The PC sends its own with a PATTERN line; DEFAULT_PATTERN plays until one arrives (after every restart).
+struct Pattern {
+  float frequencyHz;
+  int pulseCount;
+  float pulseMs;
+  float gapMs;      // between two pulses; not used when there is one
+  float amplitude;  // fraction of the amplifier's full scale
+};
+// Placeholders. Nothing is decided yet.
+static const Pattern DEFAULT_PATTERN = {200.0f, 2, 25.0f, 30.0f, 0.2f};
+static constexpr uint32_t RAMP_MS = 5;  // fixed
 
-static_assert(PULSE_COUNT >= 1, "at least one pulse");
-static_assert(2 * RAMP_MS <= PULSE_MS, "the two ramps must fit in a pulse");
-static constexpr size_t PULSE_FRAMES = SAMPLE_RATE_HZ * PULSE_MS / 1000;
-static constexpr size_t GAP_FRAMES = SAMPLE_RATE_HZ * GAP_MS / 1000;
-static constexpr size_t PATTERN_FRAMES = PULSE_COUNT * PULSE_FRAMES + (PULSE_COUNT - 1) * GAP_FRAMES;
-static int16_t pattern[2 * PATTERN_FRAMES];  // stereo frames, the same sample on both channels; gaps stay zero
+// What a PATTERN line may ask for. The PC checks the same limits before it sends one (CUE_* in
+// experiment/config.py): change both together.
+static constexpr float MIN_FREQUENCY_HZ = 90.0f;  // the Haptuator's rated range; above ~500 Hz it becomes audible
+static constexpr float MAX_FREQUENCY_HZ = 1000.0f;
+static constexpr int MAX_PULSE_COUNT = 4;
+static constexpr float MIN_PULSE_MS = 2 * RAMP_MS;  // the two ramps must fit in a pulse
+static constexpr float MAX_PULSE_MS = 100.0f;
+static constexpr float MAX_GAP_MS = 100.0f;
+static constexpr uint32_t MAX_PATTERN_MS = 250;  // what the sample buffer holds
+// Fraction of the amplifier's full scale. Raise it only after measuring the voltage across the Haptuator with the
+// oscilloscope (at most 3.0 V) at this amplitude, and raise CUE_AMPLITUDE_MAX on the PC with it.
+static constexpr float AMPLITUDE_MAX = 0.2f;
+
+// Each pulse's and gap's length is rounded to whole frames, at most half a frame up each: the margin covers that.
+static constexpr size_t MAX_PATTERN_FRAMES = SAMPLE_RATE_HZ * MAX_PATTERN_MS / 1000 + 2 * MAX_PULSE_COUNT;
+static int16_t samples[2 * MAX_PATTERN_FRAMES];  // stereo frames, the same sample on both channels
+static size_t patternFrames = 0;                 // the active pattern's length in samples[]
+
+// One item for the player task: play the active pattern for a message, or switch to a new pattern. Both go
+// through the same queue, so a pattern changes only between two plays, in the order the lines arrived.
+static constexpr int8_t NEW_PATTERN = -1;
+struct PlayerItem {
+  int8_t message;   // index into MESSAGES, or NEW_PATTERN
+  Pattern pattern;  // for NEW_PATTERN only
+};
 
 static I2SClass i2s;
-static QueueHandle_t pulses = nullptr;  // one item per pattern to play
-static char usbLine[32];                // the USB line being received, up to its newline
+static QueueHandle_t pulses = nullptr;  // PlayerItems, at most two waiting
+static char usbLine[64];                // the USB line being received, up to its newline
 static size_t usbLength = 0;
 static bool usbOverflow = false;
 static volatile bool markHigh = false;
@@ -78,41 +100,167 @@ static int messageIndex(const char *text, size_t length) {
   return -1;
 }
 
-static void buildPattern() {
+static size_t framesFor(float ms) {
+  return (size_t)lroundf(ms * (SAMPLE_RATE_HZ / 1000.0f));
+}
+
+static size_t patternFrameCount(const Pattern &p) {
+  return p.pulseCount * framesFor(p.pulseMs) + (p.pulseCount - 1) * framesFor(p.gapMs);
+}
+
+static float patternMs(const Pattern &p) {
+  return p.pulseCount * p.pulseMs + (p.pulseCount - 1) * p.gapMs;
+}
+
+// Whether the ESP32 can play p; if not, writes why into reason. The PC checks the same limits.
+static bool patternIsValid(const Pattern &p, char *reason, size_t reasonSize) {
+  // Written so that a NaN fails every check.
+  if (!(p.frequencyHz >= MIN_FREQUENCY_HZ && p.frequencyHz <= MAX_FREQUENCY_HZ)) {
+    snprintf(reason, reasonSize, "frequency_hz must be %g-%g", MIN_FREQUENCY_HZ, MAX_FREQUENCY_HZ);
+  } else if (p.pulseCount < 1 || p.pulseCount > MAX_PULSE_COUNT) {
+    snprintf(reason, reasonSize, "pulse_count must be 1-%d", MAX_PULSE_COUNT);
+  } else if (!(p.pulseMs >= MIN_PULSE_MS && p.pulseMs <= MAX_PULSE_MS)) {
+    snprintf(reason, reasonSize, "pulse_ms must be %g-%g", MIN_PULSE_MS, MAX_PULSE_MS);
+  } else if (!(p.gapMs >= 0.0f && p.gapMs <= MAX_GAP_MS)) {
+    snprintf(reason, reasonSize, "gap_ms must be 0-%g", MAX_GAP_MS);
+  } else if (!(p.amplitude > 0.0f && p.amplitude <= AMPLITUDE_MAX)) {
+    snprintf(reason, reasonSize, "amplitude must be above 0 and at most %g", AMPLITUDE_MAX);
+  } else if (patternMs(p) > MAX_PATTERN_MS + 0.01f || patternFrameCount(p) > MAX_PATTERN_FRAMES) {
+    snprintf(reason, reasonSize, "the pattern lasts %g ms; at most %lu", patternMs(p), (unsigned long)MAX_PATTERN_MS);
+  } else {
+    return true;
+  }
+  return false;
+}
+
+// Fills samples[] with p and returns its length in frames. Only where nothing is playing samples[]: in setup before
+// the player task starts, and in the player task between two plays. p must be valid.
+static size_t buildPattern(const Pattern &p) {
+  const size_t total = patternFrameCount(p);
+  if (total > MAX_PATTERN_FRAMES) {
+    return 0;  // never, for a valid pattern; silence rather than writing past the buffer
+  }
+  const size_t pulseFrames = framesFor(p.pulseMs);
+  const size_t gapFrames = framesFor(p.gapMs);
   const size_t rampFrames = SAMPLE_RATE_HZ * RAMP_MS / 1000;
   size_t frame = 0;
-  for (int pulse = 0; pulse < PULSE_COUNT; pulse++) {
-    for (size_t n = 0; n < PULSE_FRAMES; n++, frame++) {
+  for (int pulse = 0; pulse < p.pulseCount; pulse++) {
+    if (pulse > 0) {
+      memset(&samples[2 * frame], 0, 2 * sizeof(int16_t) * gapFrames);
+      frame += gapFrames;
+    }
+    for (size_t n = 0; n < pulseFrames; n++, frame++) {
       float envelope = 1.0f;
       if (n < rampFrames) {
         envelope = 0.5f * (1.0f - cosf((float)PI * n / rampFrames));
-      } else if (n >= PULSE_FRAMES - rampFrames) {
-        envelope = 0.5f * (1.0f - cosf((float)PI * (PULSE_FRAMES - n) / rampFrames));
+      } else if (n >= pulseFrames - rampFrames) {
+        envelope = 0.5f * (1.0f - cosf((float)PI * (pulseFrames - n) / rampFrames));
       }
-      const float value = AMPLITUDE * envelope * sinf(2.0f * (float)PI * FREQUENCY_HZ * n / SAMPLE_RATE_HZ);
+      const float value = p.amplitude * envelope * sinf(2.0f * (float)PI * p.frequencyHz * n / SAMPLE_RATE_HZ);
       const int16_t sample = (int16_t)lroundf(value * 32767.0f);
-      pattern[2 * frame] = sample;
-      pattern[2 * frame + 1] = sample;
+      samples[2 * frame] = sample;
+      samples[2 * frame + 1] = sample;
     }
-    frame += GAP_FRAMES;  // left at zero
   }
+  return frame;
 }
 
-// Plays one pattern per queued message. Its own task, so that the BLE callback never waits for the amplifier.
+// Plays the active pattern once per queued message, and switches patterns between two plays. Its own task, so that
+// the BLE callback never waits for the amplifier. i2s.write returns once it has copied the samples out to the I2S
+// buffers, so samples[] can be rebuilt right after it, even while the last pattern is still sounding.
 static void playerTask(void *) {
-  uint8_t index;
+  PlayerItem item;
   for (;;) {
-    if (xQueueReceive(pulses, &index, portMAX_DELAY) == pdTRUE) {
-      i2s.write(pattern, sizeof(pattern));
+    if (xQueueReceive(pulses, &item, portMAX_DELAY) != pdTRUE) {
+      continue;
+    }
+    if (item.message == NEW_PATTERN) {
+      patternFrames = buildPattern(item.pattern);
+    } else if (patternFrames > 0) {
+      i2s.write(samples, 2 * sizeof(int16_t) * patternFrames);
     }
   }
 }
 
-// One message, from either link. Plays the pulse for a known message; anything else is reported and ignored.
+// "PATTERN <frequency_hz> <pulse_count> <pulse_ms> <gap_ms> <amplitude>", e.g. "PATTERN 200 2 25 30 0.2". Checks it,
+// hands it to the player task (so it plays from the next message on) and answers on the serial port with one line:
+// "PATTERN OK <the five values> (<total> ms)" or "PATTERN ERROR <reason>". A refused pattern changes nothing.
+static void handlePattern(const char *text, size_t length) {
+  char reason[96];
+  char line[96];
+  Pattern p = {};
+  bool ok = false;
+  if (length >= sizeof(line)) {
+    snprintf(reason, sizeof(reason), "line too long");
+  } else {
+    memcpy(line, text, length);
+    line[length] = '\0';
+    char *fields[6];
+    int fieldCount = 0;
+    char *save = nullptr;
+    strtok_r(line, " ", &save);  // "PATTERN"
+    for (char *token = strtok_r(nullptr, " ", &save); token != nullptr; token = strtok_r(nullptr, " ", &save)) {
+      if (fieldCount < 6) {
+        fields[fieldCount] = token;
+      }
+      fieldCount++;
+    }
+    if (fieldCount != 5) {
+      snprintf(reason, sizeof(reason), "expected 5 values: frequency_hz pulse_count pulse_ms gap_ms amplitude");
+    } else {
+      char *ends[5];
+      p.frequencyHz = strtof(fields[0], &ends[0]);
+      const long count = strtol(fields[1], &ends[1], 10);
+      p.pulseMs = strtof(fields[2], &ends[2]);
+      p.gapMs = strtof(fields[3], &ends[3]);
+      p.amplitude = strtof(fields[4], &ends[4]);
+      int bad = -1;
+      for (int i = 0; i < 5 && bad < 0; i++) {
+        if (ends[i] == fields[i] || *ends[i] != '\0') {
+          bad = i;
+        }
+      }
+      if (bad == 1) {
+        snprintf(reason, sizeof(reason), "pulse_count must be a whole number");
+      } else if (bad >= 0) {
+        snprintf(reason, sizeof(reason), "not a number: \"%.20s\"", fields[bad]);
+      } else {
+        p.pulseCount = (count >= 1 && count <= MAX_PULSE_COUNT) ? (int)count : 0;  // 0 fails the check below
+        ok = patternIsValid(p, reason, sizeof(reason));
+      }
+    }
+  }
+  if (ok) {
+    PlayerItem item = {};
+    item.message = NEW_PATTERN;
+    item.pattern = p;
+    if (xQueueSend(pulses, &item, 0) != pdTRUE) {
+      snprintf(reason, sizeof(reason), "busy: two items already waiting; send it again");
+      ok = false;
+    }
+  }
+  if (!ok) {
+    Serial.printf("PATTERN ERROR %s\n", reason);
+    return;
+  }
+  Serial.printf("PATTERN OK %g %d %g %g %g (%g ms)\n", p.frequencyHz, p.pulseCount, p.pulseMs, p.gapMs, p.amplitude,
+                patternMs(p));
+}
+
+static bool isPatternLine(const char *text, size_t length) {
+  return length >= 7 && memcmp(text, "PATTERN", 7) == 0 && (length == 7 || text[7] == ' ');
+}
+
+// One message, from either link. Plays the pulse for a known message and takes a PATTERN line; anything else is
+// reported and ignored.
 static void handleMessage(const char *text, size_t length, uint32_t receivedUs, const char *source) {
   // The newline may be left out, so that a phone app can send the bare word.
   while (length > 0 && (text[length - 1] == '\n' || text[length - 1] == '\r')) {
     length--;
+  }
+  if (isPatternLine(text, length)) {
+    handlePattern(text, length);
+    return;
   }
   const int index = messageIndex(text, length);
   if (index < 0) {
@@ -123,7 +271,8 @@ static void handleMessage(const char *text, size_t length, uint32_t receivedUs, 
   digitalWrite(MARK_PIN, HIGH);
   markSinceUs = receivedUs;
   markHigh = true;
-  const uint8_t item = (uint8_t)index;
+  PlayerItem item = {};
+  item.message = (int8_t)index;
   const bool dropped = xQueueSend(pulses, &item, 0) != pdTRUE;
   setLed(true);
   ledSinceMs = millis();
@@ -184,12 +333,12 @@ void setup() {
   setLed(false);
 #endif
 
-  buildPattern();
+  patternFrames = buildPattern(DEFAULT_PATTERN);
   i2s.setPins(I2S_BCLK_PIN, I2S_LRC_PIN, I2S_DIN_PIN);
   if (!i2s.begin(I2S_MODE_STD, SAMPLE_RATE_HZ, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) {
     Serial.println("I2S did not start: the Haptuator will stay still");
   }
-  pulses = xQueueCreate(2, sizeof(uint8_t));
+  pulses = xQueueCreate(2, sizeof(PlayerItem));
   xTaskCreate(playerTask, "haptuator", 4096, nullptr, 5, nullptr);
 
   BLEDevice::init(DEVICE_NAME);
@@ -205,8 +354,9 @@ void setup() {
   advertising->addServiceUUID(SERVICE_UUID);
   advertising->setScanResponse(true);
   BLEDevice::startAdvertising();
-  Serial.printf("%s ready on USB and Bluetooth; Haptuator %d x %lu ms at %.0f Hz\n", DEVICE_NAME, PULSE_COUNT,
-                (unsigned long)PULSE_MS, FREQUENCY_HZ);
+  const Pattern &p = DEFAULT_PATTERN;
+  Serial.printf("%s ready on USB and Bluetooth; pattern %g %d %g %g %g (%g ms), until the PC sends PATTERN\n",
+                DEVICE_NAME, p.frequencyHz, p.pulseCount, p.pulseMs, p.gapMs, p.amplitude, patternMs(p));
 }
 
 void loop() {
