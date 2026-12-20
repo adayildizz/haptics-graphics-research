@@ -1,5 +1,5 @@
 # The design file for real sessions, started with python -m experiment.start PARTICIPANT ea|cue.
-# Same as default.yaml except these values. Ada's recorded decisions: base_height_mm 100, bar_width_mm 20,
+# Same as default.yaml except these values. Ada's recorded decisions: base_height_mm 100 (bar_width_mm 20 is now the default too),
 # force_sensor true. Proposed 20 Dec, to confirm: blind_test_mode true (the operator's screen does not show which
 # bar is taller during data sessions).
 # Levels: +-10/20/30 % for the 21 Dec pilot (Ada, 20 Dec). Not final until the pilot.

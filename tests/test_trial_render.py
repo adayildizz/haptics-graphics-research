@@ -33,7 +33,8 @@ SPEC = TrialSpec(level_pct=0.2, comparison_height_mm=12.0, reference_height_mm=1
 
 
 def config(**overrides):
-    return replace(load_experiment_config(CONFIG_PATH), **overrides)
+    # The expected positions below were worked out for 10 mm bars; default.yaml's width changed to 20 mm on 20 Dec.
+    return replace(load_experiment_config(CONFIG_PATH), **{"bar_width_mm": 10.0, **overrides})
 
 
 def to_px(x_mm: float, y_mm: float) -> tuple[int, int]:

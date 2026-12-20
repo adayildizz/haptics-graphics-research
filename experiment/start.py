@@ -21,7 +21,7 @@ from pathlib import Path
 import yaml
 
 from . import constant_stimuli, data_logger
-from .config import ExperimentConfig, config_to_dict, load_experiment_config
+from .config import HAPTIC_SURFACE_HEIGHT_MM, ExperimentConfig, config_to_dict, load_experiment_config
 from .force_session import cal_file_path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -29,6 +29,14 @@ CONFIGS_DIR = Path(__file__).resolve().parent / "configs"
 SESSION_CONFIG = CONFIGS_DIR / "session.yaml"
 RESOLVED_CONFIG = CONFIGS_DIR / ".start_session.yaml"  # git ignores it; rewritten at every start
 CONDITIONS = {"ea": False, "cue": True}  # condition -> cue_enabled
+# Pilot level sets (Ada, 20 Dec): --levels picks delta_max_pct; without it the design file's value is used.
+# With n_levels 7 each gives three magnitudes per sign. The chosen value is saved in the config snapshot.
+LEVEL_SETS = {
+    "normal": 0.30,  # +-10/20/30 %, the design file's own value
+    "dar": 0.15,  # +-5/10/15 %
+    "cok-dar": 0.12,  # +-4/8/12 %: 4 mm, just above the rig's ~3 mm edge error
+    "genis": 0.40,  # +-13.3/26.7/40 %: tallest bar 140 mm, inside the 145 mm glass
+}
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -39,18 +47,37 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("participant", help="Participant ID, e.g. P01.")
     parser.add_argument("condition", choices=sorted(CONDITIONS), help="ea: cue off; cue: cue on.")
     parser.add_argument("--config", type=Path, default=SESSION_CONFIG, help="Design file (default: %(default)s).")
+    parser.add_argument(
+        "--levels", choices=sorted(LEVEL_SETS), help="Pilot level set (default: the design file's levels)."
+    )
     parser.add_argument("--hand", choices=("left", "right"), help="The participant's exploring hand.")
     parser.add_argument("--windowed", action="store_true", help="Use a debug window instead of fullscreen.")
     parser.add_argument("--yes", action="store_true", help="Start without waiting for Enter.")
     return parser.parse_args(argv)
 
 
-def session_config(path: Path, participant: str, condition: str, hand: str | None = None) -> ExperimentConfig:
-    """The design file with only the participant, the cue (and, if given, the exploring hand) set from the command."""
+def session_config(
+    path: Path, participant: str, condition: str, hand: str | None = None, levels: str | None = None
+) -> ExperimentConfig:
+    """The design file with only the participant, the cue (and, if given, the hand and a pilot level set) changed."""
     if not participant.strip():
         raise ValueError("the participant ID must not be empty")
     cfg = replace(load_experiment_config(path), participant_id=participant, cue_enabled=CONDITIONS[condition])
-    return cfg if hand is None else replace(cfg, dominant_hand=hand)
+    if hand is not None:
+        cfg = replace(cfg, dominant_hand=hand)
+    if levels is not None:
+        cfg = replace(cfg, delta_max_pct=LEVEL_SETS[levels])
+    tallest = cfg.base_height_mm * (1 + cfg.delta_max_pct)
+    if tallest > HAPTIC_SURFACE_HEIGHT_MM:
+        raise ValueError(f"the tallest bar would be {tallest:g} mm, taller than the {HAPTIC_SURFACE_HEIGHT_MM:g} mm glass")
+    return cfg
+
+
+def level_set_name(cfg: ExperimentConfig) -> str:
+    for name, value in LEVEL_SETS.items():
+        if abs(cfg.delta_max_pct - value) < 1e-9:
+            return name
+    return "design file"
 
 
 def main_trial_count(cfg: ExperimentConfig) -> tuple[int, int]:
@@ -95,7 +122,7 @@ def summary(cfg: ExperimentConfig, condition: str) -> str:
         ("Exploring hand", cfg.dominant_hand or "NOT SET (use --hand left|right)"),
         ("Base height", f"{cfg.base_height_mm:g} mm"),
         ("Bar width", f"{cfg.bar_width_mm:g} mm"),
-        ("Levels", levels),
+        ("Levels", f"{levels} (set: {level_set_name(cfg)})"),
         ("Practice trials", f"{cfg.n_practice_trials} per round (repeats below {cfg.practice_pass_fraction:.0%})"),
         ("Main trials", f"{n_main} ({n_main - n_catch} + {n_catch} catch)"),
         ("Response timeout", f"{cfg.response_timeout_s:g} s"),
@@ -123,7 +150,7 @@ def launch(cfg: ExperimentConfig, windowed: bool) -> int:
 def run(argv: list[str] | None = None, data_dir: Path = data_logger.DATA_DIR) -> int:
     args = parse_args(argv)
     try:
-        cfg = session_config(args.config, args.participant, args.condition, args.hand)
+        cfg = session_config(args.config, args.participant, args.condition, args.hand, args.levels)
     except (OSError, ValueError, TypeError) as exc:
         print(f"ERROR: cannot use {args.config}: {exc}")
         return 2

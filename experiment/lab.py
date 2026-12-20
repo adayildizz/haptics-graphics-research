@@ -28,7 +28,7 @@ import yaml
 from . import constant_stimuli, data_logger
 from .config import ExperimentConfig, config_to_dict
 from .force_session import cal_file_path
-from .start import RESOLVED_CONFIG, SESSION_CONFIG, main_trial_count, session_config
+from .start import LEVEL_SETS, RESOLVED_CONFIG, SESSION_CONFIG, level_set_name, main_trial_count, session_config
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -196,7 +196,8 @@ def design_summary(cfg: ExperimentConfig) -> str:
     levels = ", ".join(f"{level * 100:+g}%" for level in constant_stimuli.compute_levels(cfg))
     n_main, n_catch = main_trial_count(cfg)
     return (
-        f"Referans {cfg.base_height_mm:g} mm, çubuk {cfg.bar_width_mm:g} mm, seviyeler {levels}\n"
+        f"Referans {cfg.base_height_mm:g} mm, çubuk {cfg.bar_width_mm:g} mm, "
+        f"seviyeler {levels} (set: {level_set_name(cfg)})\n"
         f"Alıştırma {cfg.n_practice_trials} deneme, ana blok {n_main} deneme ({n_catch} kontrol), "
         f"süre sınırı {cfg.response_timeout_s:g} sn, gürültü {NOISE_LABELS.get(cfg.masking_noise_type, cfg.masking_noise_type) if cfg.masking_noise else 'kapalı'}"
     )
@@ -237,12 +238,23 @@ COLORS = {OK: "#1b7f3b", WARN: "#b26a00", FAIL: "#b3261e"}
 SYMBOLS = {OK: "✓", WARN: "!", FAIL: "✗"}
 
 
-def main() -> int:  # pragma: no cover - the window itself is checked by hand
+def parse_args(argv: list[str] | None = None):
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="python -m experiment.lab", description="The lab launcher window.")
+    parser.add_argument(
+        "--levels", choices=sorted(LEVEL_SETS), help="Pilot level set (default: the design file's levels)."
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window itself is checked by hand
     import tkinter as tk
     from tkinter import messagebox, ttk
 
+    level_set = parse_args(argv).levels
     root = tk.Tk()
-    root.title("Deney Başlatıcı")
+    root.title("Deney Başlatıcı" + (f" — seviye seti: {level_set}" if level_set else ""))
     root.geometry("640x700")
     root.minsize(560, 600)
 
@@ -263,8 +275,12 @@ def main() -> int:  # pragma: no cover - the window itself is checked by hand
 
     tk.Label(frame, text="Çubuk Yüksekliği Deneyi", font=big).pack(anchor="w")
     ttk.Label(frame, text="Üç adımı doldur, kontroller yeşilse Başlat'a bas.", style="Small.TLabel").pack(
-        anchor="w", pady=(0, 16)
+        anchor="w", pady=(0, 4 if level_set else 16)
     )
+    if level_set:
+        tk.Label(
+            frame, text=f"PİLOT: seviye seti '{level_set}' (normal değil)", font=base, fg="#b26a00"
+        ).pack(anchor="w", pady=(0, 12))
 
     tk.Label(frame, text="1. Katılımcı kodu", font=base).pack(anchor="w")
     entry = tk.Entry(frame, textvariable=participant_var, font=("TkDefaultFont", 18), width=12)
@@ -318,7 +334,9 @@ def main() -> int:  # pragma: no cover - the window itself is checked by hand
             return None, [], "Koşulu seç."
         if not hand_var.get():
             return None, [], "Keşif elini seç."
-        cfg = session_config(SESSION_CONFIG, participant_var.get().strip(), condition_var.get(), hand_var.get())
+        cfg = session_config(
+            SESSION_CONFIG, participant_var.get().strip(), condition_var.get(), hand_var.get(), level_set
+        )
         return cfg, readiness(cfg, condition_var.get()), None
 
     def refresh(*_args) -> None:

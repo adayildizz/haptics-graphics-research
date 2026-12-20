@@ -125,3 +125,26 @@ def test_launch_passes_the_resolved_config_to_main(tmp_path, monkeypatch):
     assert seen["args"].participant == "P07" and seen["args"].windowed
     assert seen["cfg"] == cfg
     assert Path(seen["args"].config) == tmp_path / "resolved.yaml"
+
+
+@pytest.mark.parametrize(
+    "name, magnitudes",
+    [("normal", [10, 20, 30]), ("dar", [5, 10, 15]), ("cok-dar", [4, 8, 12]), ("genis", [13.3, 26.7, 40])],
+)
+def test_level_sets(name, magnitudes):
+    cfg = start.session_config(start.SESSION_CONFIG, "P01", "ea", levels=name)
+    got = sorted({round(abs(level) * 100, 1) for level in constant_stimuli.compute_levels(cfg)})
+    assert got == magnitudes
+    assert start.level_set_name(cfg) == name
+    assert start.main_trial_count(cfg) == (66, 6)
+
+
+def test_without_levels_flag_the_design_file_is_used():
+    cfg = start.session_config(start.SESSION_CONFIG, "P01", "ea")
+    assert start.level_set_name(cfg) == "normal"
+
+
+def test_a_set_taller_than_the_glass_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setitem(start.LEVEL_SETS, "huge", 0.50)
+    with pytest.raises(ValueError, match="glass"):
+        start.session_config(start.SESSION_CONFIG, "P01", "ea", levels="huge")

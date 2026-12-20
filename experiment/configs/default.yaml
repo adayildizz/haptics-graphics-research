@@ -4,7 +4,7 @@
 # code -- changing any value here changes the experiment with zero code edits.
 
 base_height_mm: 10.0
-bar_width_mm: 10.0
+bar_width_mm: 20.0
 inter_bar_gap_mm: 40.0
 
 delta_max_pct: 0.30
