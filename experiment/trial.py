@@ -171,6 +171,8 @@ def run_trial(
     if speed_coach is not None and spec.is_practice:
         speed_coach.reset_trial()
 
+    audio_cues.play_trial_start_cue()  # the participant cannot see the new trial begin
+
     tracker = _PassTracker(max_sample_gap_s=3.0 / cfg.ir_sample_hz_nominal)
     renderer = TrialRenderer(cfg, calibration, layout, signal, trial_start, trace_attempt)
 

@@ -97,9 +97,17 @@ def wait_for_continue_or_exit(screen, message: str) -> bool:
                     return True
 
 
-# Spoken to the blindfolded participant around each hands-off step: the operator does not talk to the participant.
+# Spoken to the participant, who is blindfolded (or blind) and is not spoken to by the operator during a session.
 HANDS_OFF_SPEECH = "Please lift your hand off the screen."
 HANDS_ON_SPEECH = "Thank you. You can touch the screen again."
+PRACTICE_START_SPEECH = "Practice begins."
+PRACTICE_START_FEEDBACK_SPEECH = "Practice begins. After each answer you will hear whether it was correct."
+MAIN_START_SPEECH = "Practice is over. The main part begins. There is no feedback from now on."
+MAIN_START_FEEDBACK_SPEECH = "Practice is over. The main part begins."
+BREAK_SPEECH = "Short break."
+BREAK_END_SPEECH = "We continue."
+SESSION_END_SPEECH = "The session is complete. Thank you."
+SESSION_STOPPED_SPEECH = "The session has stopped. Please wait."
 
 
 def hands_off_step(screen, force: ForceSession, block: str, speak: Callable[[str], object] | None = None) -> bool:
@@ -136,13 +144,13 @@ def hands_off_step(screen, force: ForceSession, block: str, speak: Callable[[str
     return True
 
 
-def hands_off_speaker() -> Callable[[str], object] | None:
-    """The system voice for the hands-off sentences, waiting until each is spoken; None if there is no voice."""
+def session_voice() -> Callable[[str], object] | None:
+    """The system voice for the session's spoken sentences, waiting until each is said; None if there is none."""
     from .speed_coach import SystemVoice
 
     voice = SystemVoice()
     if not voice.available:
-        print("WARNING: no system voice; the hands-off steps are shown on screen only.")
+        print("WARNING: no system voice; the participant hears no spoken sentences (shown on screen only).")
         return None
     return lambda message: voice.speak(message, wait=True)
 
@@ -258,11 +266,13 @@ def run_constant_stimuli(
     seed: int,
     trace_recorder: AsyncTraceRecorder | None = None,
     force: ForceSession | None = None,
-) -> None:
-    """The practice block, then the main block.
+    say: Callable[[str], object] | None = None,
+) -> bool:
+    """The practice block, then the main block. True if the main block ran to its end, False if it was left early.
 
     With ``force`` (the force sensor is on) each block begins with a hands-off step, and the reader is checked
-    between trials: if it has stopped, the session goes on without it.
+    between trials: if it has stopped, the session goes on without it. With ``say`` (the system voice) the
+    participant hears each transition: practice start, main block start, breaks, and the hands-off steps.
     """
     from . import trial as trial_module
 
@@ -271,7 +281,6 @@ def run_constant_stimuli(
     import random
 
     rng = random.Random(seed)
-    hands_off_speak = hands_off_speaker() if force is not None else None
 
     if cfg.n_practice_trials > 0:
         from .speed_coach import PRACTICE_INSTRUCTION, PracticeSpeedCoach, SystemVoice
@@ -298,9 +307,11 @@ def run_constant_stimuli(
                 screen,
                 f"Practice trials (feedback on). Pass mark {required}/{cfg.n_practice_trials}.",
             ):
-                return
-            if force is not None and not hands_off_step(screen, force, "practice", hands_off_speak):
-                return
+                return False
+            if force is not None and not hands_off_step(screen, force, "practice", say):
+                return False
+            if say is not None:
+                say(PRACTICE_START_FEEDBACK_SPEECH if feedback_speaker is not None else PRACTICE_START_SPEECH)
             if voice_ok and cfg.practice_voice_feedback:
                 voice.speak(PRACTICE_INSTRUCTION, wait=True)
 
@@ -366,7 +377,7 @@ def run_constant_stimuli(
                         trial_path,
                     )
                     if outcome == "aborted":
-                        return
+                        return False
 
                 passed = practice_passed(n_correct, cfg.n_practice_trials, cfg.practice_pass_fraction)
                 print(
@@ -385,15 +396,17 @@ def run_constant_stimuli(
                     f"Practice round {practice_round}: {n_correct}/{cfg.n_practice_trials} correct, "
                     f"below the pass mark of {required}. Repeating practice.",
                 ):
-                    return
+                    return False
         finally:
             if voice is not None:
                 voice.close()
 
     if not wait_for_continue_or_exit(screen, "Main block. No feedback unless configured."):
-        return
-    if force is not None and not hands_off_step(screen, force, "main", hands_off_speak):
-        return
+        return False
+    if force is not None and not hands_off_step(screen, force, "main", say):
+        return False
+    if say is not None:
+        say(MAIN_START_FEEDBACK_SPEECH if cfg.feedback else MAIN_START_SPEECH)
 
     pending_trials = constant_stimuli.build_schedule(cfg, seed)
     total_trials = len(pending_trials)
@@ -444,7 +457,7 @@ def run_constant_stimuli(
                 trial_path,
             )
             print(f"session aborted mid-trial ({result.reason})")
-            return
+            return False
         if isinstance(result, trial_module.TrialTimeout):
             requeued = constant_stimuli.defer_timed_out_trial(
                 scheduled, deferred_trials, cfg.max_trial_attempts
@@ -480,13 +493,18 @@ def run_constant_stimuli(
             and completed_trials % cfg.break_every_n_trials == 0
             and completed_trials < total_trials
         ):
+            if say is not None:
+                say(BREAK_SPEECH)
             if not wait_for_continue_or_exit(
                 screen,
                 f"Break. {completed_trials}/{total_trials} trials done.",
             ):
-                return
+                return False
+            if say is not None:
+                say(BREAK_END_SPEECH)
 
     print(f"constant_stimuli complete: {completed_trials} answered, {exhausted_trials} exhausted")
+    return True
 
 
 def run() -> int:
@@ -597,8 +615,15 @@ def run() -> int:
         if trace_recorder is not None:
             trace_recorder.set_metadata("cue_pattern_log", json.dumps(cue_link.pattern_log()))
 
+    say = session_voice()
+
+    def stopped() -> None:
+        if say is not None:
+            say(SESSION_STOPPED_SPEECH)
+
     try:
         if force is not None and not start_force_sensor(screen, force):
+            stopped()
             return 1
         if not wait_for_continue_or_exit(
             screen,
@@ -607,7 +632,7 @@ def run() -> int:
         ):
             return 0
 
-        run_constant_stimuli(
+        completed = run_constant_stimuli(
             screen,
             clock,
             current_calibration,
@@ -618,15 +643,26 @@ def run() -> int:
             resolved_seed,
             trace_recorder=trace_recorder,
             force=force,
+            say=say,
         )
 
         if signal.error is not None:
+            stopped()
             print(f"ERROR: the signal scheduler failed ({signal.error!r}); the session was aborted.")
             display.draw_break(screen, f"Signal error: session aborted. Data saved in {trial_path.parent.name}/")
             pygame.display.flip()
             pygame.time.wait(1500)
             return 1
+        if not completed:
+            stopped()
+            display.draw_break(screen, f"Session stopped early. Data saved in {trial_path.parent.name}/")
+            pygame.display.flip()
+            pygame.time.wait(1500)
+            return 0
         display.draw_break(screen, f"Session complete. Data saved in {trial_path.parent.name}/")
+        pygame.display.flip()
+        if say is not None:
+            say(SESSION_END_SPEECH)
         pygame.display.flip()
         pygame.time.wait(1500)
         return 0

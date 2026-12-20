@@ -44,3 +44,12 @@ def test_timeout_cue_falls_and_response_cue_rises():
     # Gentle means slower attack and a longer tail than the response blip.
     assert min(t.attack_s for t in TIMEOUT_CUE) > max(t.attack_s for t in RESPONSE_CUE)
     assert sum(t.duration_s for t in TIMEOUT_CUE) > sum(t.duration_s for t in RESPONSE_CUE)
+
+
+def test_trial_start_cue_is_flat_so_it_differs_from_the_rising_and_falling_cues():
+    from experiment.audio_cues import TRIAL_START_CUE
+
+    freqs = {tone.freq_hz for tone in TRIAL_START_CUE}
+    assert len(TRIAL_START_CUE) == 2 and len(freqs) == 1
+    samples = render_cue(TRIAL_START_CUE, 44_100, 2)
+    assert samples[0] == 0 and samples[-1] == 0

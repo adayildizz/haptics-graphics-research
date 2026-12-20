@@ -1007,3 +1007,22 @@ python -m experiment.start P01 cue --hand right
 The design comes from `configs/session.yaml` (base 100 mm, width 20 mm, force sensor on; the levels are not final). The command changes only `participant_id` and `cue_enabled` (`ea`: off, `cue`: on), so the two sessions cannot differ in anything else; the condition is saved in the session's config snapshot as `cue_enabled`.
 
 Before anything starts it prints a summary: participant, condition, base height and bar width, the levels, practice trials per round, main trials (with the catch trials), response timeout, masking noise type and volume, force sensor with its calibration file and whether that file exists, cue with its connection and port, and `blind_test_mode`. It refuses to start if the force sensor is on and the calibration file is missing, and warns if `data/` already holds sessions of this participant ID. Press Enter to start or Ctrl+C to cancel. Options: `--levels normal|dar|cok-dar|genis` (a pilot level set: ±10/20/30, ±5/10/15, ±4/8/12 or ±13.3/26.7/40 %; without it the design file's levels are used, and the launcher takes the same flag, e.g. `Deneyi Baslat.bat --levels dar`), `--windowed` (a debug window), `--yes` (no Enter), `--config PATH` (another design file). The session itself runs through `experiment.main`, exactly as from the GUI.
+
+### What the participant hears
+
+The participant is blindfolded (or blind) and the operator does not talk during a session, so every transition is heard, through the system voice (Windows SAPI, `say` on macOS) or a synthesized tone:
+
+| When | What |
+| --- | --- |
+| Practice starts | "Practice begins." (with spoken feedback on: "... After each answer you will hear whether it was correct.") |
+| Each trial starts | two short equal pips (C5) |
+| An answer is recorded | the rising response blip; in practice also "Correct" / "Incorrect" |
+| Time runs out | the soft falling timeout chime (no warning before it: nothing interrupts the participant while exploring) |
+| Practice is repeated | "The practice block will be repeated." |
+| Before each block, with the force sensor | "Please lift your hand off the screen.", the zeroing window, then "Thank you. You can touch the screen again." |
+| Main block starts | "Practice is over. The main part begins. There is no feedback from now on." |
+| A break (only with `break_every_n_trials`) | "Short break." ... "We continue." |
+| The session ends | "The session is complete. Thank you." |
+| The session stops early (Escape, signal or force sensor error) | "The session has stopped. Please wait." |
+
+Without a system voice the console warns once and the sentences are shown on screen only.

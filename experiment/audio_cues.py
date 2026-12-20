@@ -58,6 +58,13 @@ TIMEOUT_CUE: tuple[_Tone, ...] = (
     _Tone(440.00, 0.340, 0.26, 0.045, 0.220),
 )
 
+# C5, C5, ~160 ms: two short equal pips, "a new trial starts". Neither rising (response) nor falling
+# (timeout), so the three are told apart without vision; added 20 Dec for blindfolded and blind participants.
+TRIAL_START_CUE: tuple[_Tone, ...] = (
+    _Tone(523.25, 0.050, 0.16, 0.005, 0.025, gap_after_s=0.060),
+    _Tone(523.25, 0.050, 0.16, 0.005, 0.025),
+)
+
 _cache: dict[str, pygame.mixer.Sound] = {}
 _unavailable = False
 
@@ -140,6 +147,7 @@ def preload() -> None:
     """
     _sound_for("response", RESPONSE_CUE)
     _sound_for("timeout", TIMEOUT_CUE)
+    _sound_for("trial_start", TRIAL_START_CUE)
 
 
 def play_response_cue() -> None:
@@ -152,5 +160,12 @@ def play_response_cue() -> None:
 def play_timeout_cue() -> None:
     """Gentle 'the response window closed' chime."""
     sound = _sound_for("timeout", TIMEOUT_CUE)
+    if sound is not None:
+        sound.play()
+
+
+def play_trial_start_cue() -> None:
+    """Two short equal pips: a new trial has started."""
+    sound = _sound_for("trial_start", TRIAL_START_CUE)
     if sound is not None:
         sound.play()

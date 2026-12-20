@@ -45,3 +45,45 @@ def test_main_block_counts_answered_trials_out_of_the_scheduled_total(tmp_path):
     # Timeouts do not advance the counter: the unanswered trial's retries at the end all read 66/66.
     assert shown[-2:] == [(66, 66), (66, 66)]
     assert all(index <= total for index, total in shown)
+
+
+def _answer(cfg):
+    def fake_run_trial(_screen, _clock, _calibration, _signal, _cfg, spec, trial_index, fps, **kwargs):
+        return trial_module.TrialResult(
+            trial_index, spec.level_pct, spec.comparison_height_mm, spec.reference_height_mm,
+            cfg.bar_width_mm, spec.reference_side, "left", True, spec.is_catch, spec.is_practice, 1.0,
+        )  # fmt: skip
+
+    return fake_run_trial
+
+
+def test_the_participant_hears_every_transition_and_the_block_reports_it_ran_to_the_end(tmp_path):
+    cfg = replace(
+        load_experiment_config(CONFIG_PATH),
+        participant_id="P01", n_practice_trials=4, practice_voice_feedback=False, practice_spoken_feedback=False,
+        break_every_n_trials=33,
+    )  # fmt: skip
+    said: list[str] = []
+    with (
+        patch.object(trial_module, "run_trial", _answer(cfg)),
+        patch.object(main_module, "wait_for_continue_or_exit", lambda _screen, _message: True),
+    ):
+        done = main_module.run_constant_stimuli(
+            None, None, None, None, cfg, "P01_s", tmp_path / "P01_s_trials.csv", seed=3, say=said.append
+        )
+    assert done is True
+    assert said == [
+        main_module.PRACTICE_START_SPEECH,
+        main_module.MAIN_START_SPEECH,
+        main_module.BREAK_SPEECH,
+        main_module.BREAK_END_SPEECH,
+    ]
+
+
+def test_leaving_early_is_reported_so_the_session_can_say_it_stopped(tmp_path):
+    cfg = replace(load_experiment_config(CONFIG_PATH), n_practice_trials=0, participant_id="P01")
+    with patch.object(main_module, "wait_for_continue_or_exit", lambda _screen, _message: False):
+        done = main_module.run_constant_stimuli(
+            None, None, None, None, cfg, "P01_s", tmp_path / "P01_s_trials.csv", seed=3, say=lambda _m: None
+        )
+    assert done is False
