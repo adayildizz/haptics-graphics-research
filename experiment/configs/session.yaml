@@ -2,16 +2,15 @@
 # Same as default.yaml except these values. Ada's recorded decisions: base_height_mm 100, bar_width_mm 20,
 # force_sensor true. Proposed 20 Dec, to confirm: blind_test_mode true (the operator's screen does not show which
 # bar is taller during data sessions).
-# Levels: +-5/10/15 % (5/10/15 mm) for the 21 Dec pilot, proposed 20 Dec; +-10 % was at ceiling at 100 mm and the
-# rig's own edge error is about 3 mm, so the smallest level stays above it. Not final until the pilot.
+# Levels: +-10/20/30 % for the 21 Dec pilot (Ada, 20 Dec). Not final until the pilot.
 # cue_enabled is set by the start command from the condition (ea: off, cue: on); the value here is not used.
 
 base_height_mm: 100.0
 bar_width_mm: 20.0
 inter_bar_gap_mm: 40.0
 
-delta_max_pct: 0.15
-n_levels: 7                      # odd -> the 0% midpoint is dropped: +-5/10/15%, six real levels
+delta_max_pct: 0.30
+n_levels: 7                      # odd -> the 0% midpoint is dropped: +-10/20/30%, six real levels
 include_zero_level: false
 trials_per_level: 10
 sweeps_per_block: 1              # levels per block = n_levels * this; 1 -> blocks of 6
@@ -19,7 +18,7 @@ catch_trial_pct: 0.10
 
 feedback: false
 n_practice_trials: 16
-practice_easiest_levels: 2       # practice uses the 2 largest |level| magnitudes, both signs: +-10% and +-15%
+practice_easiest_levels: 2       # practice uses the 2 largest |level| magnitudes, both signs: +-20% and +-30%
 break_every_n_trials: 0          # 0 = the main block runs without break screens
 response_timeout_s: 30.0         # response time limit, practice trials included
 max_trial_attempts: 3            # incl. the first showing; caps the timeout-retry loop

@@ -164,6 +164,11 @@ def check_cue(cfg: ExperimentConfig, ports=None) -> Check:
 
 
 def check_history(participant: str, condition: str, sessions: list[PastSession]) -> Check:
+    """Earlier sessions; the order is fixed (Ada, 14 Dec): EA only first, then EA plus the cue."""
+    if not any(s.condition == "ea" for s in sessions) and condition == "cue":
+        return Check(
+            "Koşul sırası", WARN, f"{participant} için önce Sadece EA oturumu yapılır; bu kodla EA kaydı yok."
+        )
     if not sessions:
         return Check("Önceki oturumlar", OK, "Bu katılımcının kaydı yok: ilk oturum.")
     done = ", ".join(f"{CONDITION_LABELS[s.condition]} ({s.trials} deneme)" for s in sessions)

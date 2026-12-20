@@ -49,6 +49,10 @@ def test_history_warns_when_the_condition_was_already_run(tmp_path):
     assert lab.check_history("P03", "ea", []).state == lab.OK
 
 
+def test_cue_before_ea_warns_about_the_order():
+    assert lab.check_history("P03", "cue", []).state == lab.WARN
+
+
 def test_missing_calibration_blocks(tmp_path):
     assert lab.check_calibration(_cfg(force_cal_file=str(tmp_path / "none.cal"))).state == lab.FAIL
     assert lab.check_calibration(_cfg()).state == lab.OK  # the design file's .cal is in the repository
