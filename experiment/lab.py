@@ -26,7 +26,7 @@ from pathlib import Path
 import yaml
 
 from . import constant_stimuli, data_logger
-from .config import CUE_SHAPES, ExperimentConfig, config_to_dict
+from .config import CUE_SHAPES, ExperimentConfig, config_to_dict, load_experiment_config
 from .force_session import cal_file_path
 from .start import (
     LEVEL_SETS,
@@ -56,6 +56,11 @@ HAND_LABELS = {"right": "Sağ el", "left": "Sol el"}
 PARTICIPANT_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 
 OK, WARN, FAIL = "ok", "warn", "fail"
+# The noise level bar (Ada, 20 Dec): for the pilot's listening test. A level other than the design file's is a
+# warning, so real sessions keep one level for everyone; the level used is in the session's config snapshot.
+NOISE_VOLUME_RANGE = (0.05, 1.0)
+NOISE_VOLUME_STEP = 0.05
+NOISE_PREVIEW_S = 3.0
 
 
 @dataclass(frozen=True)
@@ -212,6 +217,42 @@ def check_history(participant: str, condition: str, sessions: list[PastSession])
     return Check("Önceki oturumlar", OK, f"Daha önce: {done}.")
 
 
+def check_noise(cfg: ExperimentConfig, design_volume: float) -> Check:
+    """Warn when the bar moved the noise level away from the design file's: fine for a pilot, not for real data."""
+    if not cfg.masking_noise:
+        return Check("Gürültü seviyesi", OK, "Gürültü kapalı (tasarım dosyası).")
+    if abs(cfg.masking_noise_volume - design_volume) < 1e-9:
+        return Check("Gürültü seviyesi", OK, f"{cfg.masking_noise_volume:.2f} (tasarım dosyasındaki).")
+    return Check(
+        "Gürültü seviyesi",
+        WARN,
+        f"PİLOT: {cfg.masking_noise_volume:.2f}, tasarım dosyasında {design_volume:.2f}. "
+        "Gerçek oturumlarda herkes aynı seviyeyi duymalı.",
+    )
+
+
+def design_noise_volume(path: Path = SESSION_CONFIG) -> float:
+    return load_experiment_config(path).masking_noise_volume
+
+
+def start_noise_preview(volume: float, kind: str) -> bool:  # pragma: no cover - needs a sound card
+    """Play the session's masking noise at ``volume`` (for "Dinle"); moving the bar while it plays changes it."""
+    from . import masking_noise
+
+    return masking_noise.start(volume, kind)
+
+
+def stop_noise_preview() -> None:  # pragma: no cover - needs a sound card
+    """Stop the preview and let go of the sound card, so the session can open it."""
+    import pygame
+
+    from . import masking_noise
+
+    masking_noise.stop()
+    if pygame.mixer.get_init() is not None:
+        pygame.mixer.quit()
+
+
 def readiness(cfg: ExperimentConfig, condition: str, data_dir: Path = data_logger.DATA_DIR) -> list[Check]:
     sessions = past_sessions(cfg.participant_id, data_dir)
     return [
@@ -226,7 +267,11 @@ def design_summary(cfg: ExperimentConfig) -> str:
     """The fixed design in two short lines, so the operator sees what will run without being able to change it."""
     levels = ", ".join(f"{level * 100:+g}%" for level in constant_stimuli.compute_levels(cfg))
     n_main, n_catch = main_trial_count(cfg)
-    noise = NOISE_LABELS.get(cfg.masking_noise_type, cfg.masking_noise_type) if cfg.masking_noise else "kapalı"
+    noise = (
+        f"{NOISE_LABELS.get(cfg.masking_noise_type, cfg.masking_noise_type)} {cfg.masking_noise_volume:.2f}"
+        if cfg.masking_noise
+        else "kapalı"
+    )
     text = (
         f"Referans {cfg.base_height_mm:g} mm, çubuk {cfg.bar_width_mm:g} mm,\n"
         f"seviyeler {levels} (set: {level_set_name(cfg)})\n"
@@ -297,8 +342,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     level_set = parse_args(argv).levels
     root = tk.Tk()
     root.title("Deney Başlatıcı" + (f" — seviye seti: {level_set}" if level_set else ""))
-    root.geometry("660x880")
-    root.minsize(580, 860)
+    root.geometry("660x960")
+    root.minsize(580, 940)
 
     base = ("TkDefaultFont", 13)
     big = ("TkDefaultFont", 20, "bold")
@@ -310,6 +355,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     condition_var = tk.StringVar(value="")
     hand_var = tk.StringVar(value="")
     shape_var = tk.StringVar(value=next(iter(CUE_SHAPE_LABELS)))  # the design file's pattern by default
+    design_volume = design_noise_volume()
+    noise_var = tk.DoubleVar(value=design_volume)
     windowed_var = tk.BooleanVar(value=False)
     state: dict = {"process": None, "cfg": None}
 
@@ -353,6 +400,28 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
         button.pack(anchor="w")
         shape_buttons.append(button)
 
+    tk.Label(frame, text="5. Gürültü seviyesi (kulaklık)", font=base).pack(anchor="w", pady=(12, 0))
+    noise_row = ttk.Frame(frame)
+    noise_row.pack(anchor="w", padx=12, fill="x")
+    low, high = NOISE_VOLUME_RANGE
+    noise_scale = tk.Scale(
+        noise_row,
+        variable=noise_var,
+        from_=low,
+        to=high,
+        resolution=NOISE_VOLUME_STEP,
+        orient="horizontal",
+        length=300,
+        showvalue=True,
+        font=("TkDefaultFont", 11),
+    )
+    noise_scale.pack(side="left")
+    listen_button = ttk.Button(noise_row, text=f"Dinle ({NOISE_PREVIEW_S:g} sn)")
+    listen_button.pack(side="left", padx=(16, 8), pady=(14, 0))
+    ttk.Button(noise_row, text="Varsayılan", command=lambda: noise_var.set(design_volume)).pack(
+        side="left", pady=(14, 0)
+    )
+
     checks_box = ttk.LabelFrame(frame, text="Hazırlık kontrolü", padding=10)
     checks_box.pack(fill="x", pady=(16, 8))
     checks_frame = ttk.Frame(checks_box)
@@ -394,8 +463,9 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
             hand_var.get(),
             level_set,
             shape_var.get() if with_cue else None,
+            noise_var.get(),
         )
-        return cfg, readiness(cfg, condition_var.get()), None
+        return cfg, [*readiness(cfg, condition_var.get()), check_noise(cfg, design_volume)], None
 
     def refresh(*_args) -> None:
         for button in shape_buttons:
@@ -423,7 +493,33 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
         start_button.configure(state="normal" if ready else "disabled", bg="#1b7f3b" if ready else "#b8b8b8")
         state["cfg"], state["checks"] = cfg, checks
 
+    def listen() -> None:
+        if state.get("preview"):
+            return
+        noise_cfg = load_experiment_config(SESSION_CONFIG)
+        if not start_noise_preview(noise_var.get(), noise_cfg.masking_noise_type):
+            messagebox.showerror("Ses yok", "Gürültü çalınamadı: ses kartı açılamadı. Konsola bak.")
+            return
+        state["preview"] = True
+        listen_button.configure(state="disabled")
+
+        def end() -> None:
+            stop_noise_preview()
+            state["preview"] = False
+            listen_button.configure(state="normal")
+
+        root.after(int(NOISE_PREVIEW_S * 1000), end)
+
+    def on_noise_change(*_args) -> None:
+        if state.get("preview"):
+            start_noise_preview(noise_var.get(), load_experiment_config(SESSION_CONFIG).masking_noise_type)
+        refresh()
+
+    listen_button.configure(command=listen)
+
     def on_start() -> None:
+        if state.get("preview"):
+            return  # the preview holds the sound card for a moment more
         refresh()
         cfg = state.get("cfg")
         if cfg is None or state["process"] is not None:
@@ -460,6 +556,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
         refresh()
 
     start_button.configure(command=on_start)
+    noise_var.trace_add("write", on_noise_change)
     for var in (participant_var, condition_var, hand_var, shape_var):
         var.trace_add("write", refresh)
     refresh()

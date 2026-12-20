@@ -72,9 +72,10 @@ def session_config(
     hand: str | None = None,
     levels: str | None = None,
     cue_shape: str | None = None,
+    noise_volume: float | None = None,
 ) -> ExperimentConfig:
     """The design file with only the participant, the cue (and, if given, the hand, a pilot level set and the cue's
-    shape, config.CUE_SHAPES) changed."""
+    shape, config.CUE_SHAPES, and the masking noise level) changed."""
     if not participant.strip():
         raise ValueError("the participant ID must not be empty")
     cue_enabled, cue_hybrid = CONDITIONS[condition]
@@ -87,6 +88,8 @@ def session_config(
         cfg = replace(cfg, delta_max_pct=LEVEL_SETS[levels])
     if cue_shape is not None:
         cfg = replace(cfg, **CUE_SHAPES[cue_shape])
+    if noise_volume is not None:
+        cfg = replace(cfg, masking_noise_volume=round(noise_volume, 2))
     tallest = cfg.base_height_mm * (1 + cfg.delta_max_pct)
     if tallest > HAPTIC_SURFACE_HEIGHT_MM:
         raise ValueError(f"the tallest bar would be {tallest:g} mm, taller than the {HAPTIC_SURFACE_HEIGHT_MM:g} mm glass")

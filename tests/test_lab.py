@@ -120,3 +120,24 @@ def test_past_sessions_show_which_cue_shape_was_used(tmp_path):
     assert [s.cue_shape for s in sessions] == ["", "click", "pulses"]
     assert CUE_SHAPES  # both shapes known
     assert "sönümlü tık" in lab.check_history("P03", "cue", sessions[:2]).detail
+
+
+def test_the_noise_bar_changes_only_the_level_and_warns_as_a_pilot():
+    design = lab.design_noise_volume()
+    assert design == 0.30  # the bar starts here
+    same = session_config(SESSION_CONFIG, "P03", "ea", "right", None, None, 0.30000000000000004)  # a Tk float
+    assert same.masking_noise_volume == 0.30 and lab.check_noise(same, design).state == lab.OK
+    louder = session_config(SESSION_CONFIG, "P03", "ea", "right", None, None, 0.45)
+    check = lab.check_noise(louder, design)
+    assert check.state == lab.WARN and "PİLOT" in check.detail and "0.45" in check.detail
+    assert "beyaz 0.45" in lab.design_summary(louder)
+    assert replace(louder, masking_noise_volume=0.30) == same  # nothing else moved
+    assert lab.check_noise(replace(louder, masking_noise=False), design).state == lab.OK
+
+
+def test_the_noise_level_used_is_saved_with_the_session(tmp_path):
+    cfg = session_config(SESSION_CONFIG, "P03", "ea", "right", None, None, 0.5)
+    path = lab.write_resolved(cfg, tmp_path / "resolved.yaml")
+    from experiment.config import load_experiment_config
+
+    assert load_experiment_config(path).masking_noise_volume == 0.5
