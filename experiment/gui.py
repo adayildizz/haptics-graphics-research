@@ -93,6 +93,7 @@ FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
     ]),
     ("Haptuatör (üst kenar)", [
         ("cue_enabled", "Üst kenarda haptuatör darbesi", "bool"),
+        ("cue_hybrid", "Hibrit: darbe denemelerin rastgele yarısında", "bool"),
         ("cue_connection", "ESP32 bağlantısı", "cue_connection"),
         ("cue_port", "USB portu (auto = kendisi bulur)", "str"),
         ("cue_device_name", "ESP32 Bluetooth adı", "str"),
@@ -188,6 +189,8 @@ FIELD_HELP: dict[str, str] = {
     "masking_noise_type": "white: varsayılan; düz spektrum, laboratuvar makalelerindeki gibi. brown: "
     "Eylül şartnamesindeki koyu, uğultulu ses. İkisi aynı tepe seviyesine ayarlanır ama white yaklaşık "
     "10 dB daha yüksek ve sert duyulur: türü değiştirince seviyeyi kulaklıkla tekrar kontrol edin.",
+    "cue_hybrid": "Hibrit koşul: darbe açıkken (üstteki kutu) denemelerin rastgele yarısında çalar. Her "
+    "seviyede ve her referans tarafında yarı yarıya dengelenir; her denemenin durumu CSV'de cue_on sütununa yazılır.",
     "masking_noise_trials_only": "Açık (varsayılan): gürültü sadece katılımcı çubukları keşfederken, yani "
     "denemenin başından cevaba kadar çalar; sesli cümleler, geri bildirim ve geçişler gürültüsüz duyulur. "
     "Kapalı: oturum boyunca kesintisiz çalar.",

@@ -35,6 +35,7 @@ masking_noise_trials_only: true  # only while a trial runs (start to answer); fa
 signal_watchdog_ms: 100.0        # no plan from the main loop for this long -> signal off
 
 cue_enabled: false               # Haptuator pulse at a bar's top edge, sent to the ESP32 (firmware/esp32_cue)
+cue_hybrid: false                # with cue_enabled: the cue only in a random half of the trials, balanced per level and side
 cue_connection: usb              # usb (the cable) | bluetooth
 cue_port: auto                   # usb: the serial port, e.g. COM5, or auto to find the ESP32
 cue_device_name: EA-CUE          # bluetooth: the ESP32's name

@@ -152,6 +152,9 @@ class ExperimentConfig:
 
     # Haptuator top-edge cue, sent to the ESP32 (README: Top-edge cue; firmware/esp32_cue)
     cue_enabled: bool = False
+    # Hybrid condition (Ada, 20 Dec): with cue_enabled, the cue is on in a random half of the trials, balanced per
+    # level and per reference side (constant_stimuli.cue_assignment); each trial's cue_on is logged.
+    cue_hybrid: bool = False
     cue_connection: str = "usb"  # "usb" (the cable) | "bluetooth"
     cue_port: str = "auto"  # USB: the serial port, e.g. "COM5", or "auto" to find the ESP32
     cue_device_name: str = "EA-CUE"  # Bluetooth: the ESP32's name
@@ -239,6 +242,8 @@ class ExperimentConfig:
             )
         if self.cue_connection not in ("usb", "bluetooth"):
             raise ValueError("cue_connection must be 'usb' or 'bluetooth'")
+        if self.cue_hybrid and not self.cue_enabled:
+            raise ValueError("cue_hybrid needs cue_enabled: true (the cue is on in half of the trials)")
         if self.cue_enabled and self.cue_connection == "usb" and not self.cue_port.strip():
             raise ValueError("cue_port must not be empty for a USB cue: a port name such as COM5, or 'auto'")
         if self.cue_enabled and self.cue_connection == "bluetooth" and not self.cue_device_name.strip():

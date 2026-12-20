@@ -1,7 +1,8 @@
 """Start one real session with a single command.
 
     python -m experiment.start P01 ea     # first session: EA only
-    python -m experiment.start P01 cue    # second session: EA plus the wrist cue
+    python -m experiment.start P01 cue    # second session: EA plus the top-edge cue
+    python -m experiment.start P01 hybrid # the cue in a random, balanced half of the trials
 
 The design comes from one file (``configs/session.yaml`` by default). The command changes only two things in
 it: ``participant_id`` from PARTICIPANT and ``cue_enabled`` from CONDITION, so the two conditions cannot differ
@@ -28,7 +29,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIGS_DIR = Path(__file__).resolve().parent / "configs"
 SESSION_CONFIG = CONFIGS_DIR / "session.yaml"
 RESOLVED_CONFIG = CONFIGS_DIR / ".start_session.yaml"  # git ignores it; rewritten at every start
-CONDITIONS = {"ea": False, "cue": True}  # condition -> cue_enabled
+# condition -> (cue_enabled, cue_hybrid). hybrid (Ada, 20 Dec): the cue in a random, balanced half of the trials.
+CONDITIONS = {"ea": (False, False), "cue": (True, False), "hybrid": (True, True)}
+CONDITION_NAMES = {"ea": "EA only", "cue": "EA plus top-edge cue", "hybrid": "EA, top-edge cue in a random half"}
+
+
+def condition_of(cfg: ExperimentConfig) -> str:
+    return "hybrid" if cfg.cue_hybrid else ("cue" if cfg.cue_enabled else "ea")
 # Pilot level sets (Ada, 20 Dec): --levels picks delta_max_pct; without it the design file's value is used.
 # With n_levels 7 each gives three magnitudes per sign. The chosen value is saved in the config snapshot.
 LEVEL_SETS = {
@@ -42,10 +49,12 @@ LEVEL_SETS = {
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m experiment.start",
-        description="Start one session: ea (EA only) or cue (EA plus the wrist cue).",
+        description="Start one session: ea (EA only), cue (EA plus the top-edge cue) or hybrid (the cue in half).",
     )
     parser.add_argument("participant", help="Participant ID, e.g. P01.")
-    parser.add_argument("condition", choices=sorted(CONDITIONS), help="ea: cue off; cue: cue on.")
+    parser.add_argument(
+        "condition", choices=sorted(CONDITIONS), help="ea: cue off; cue: cue on; hybrid: cue on in a random half."
+    )
     parser.add_argument("--config", type=Path, default=SESSION_CONFIG, help="Design file (default: %(default)s).")
     parser.add_argument(
         "--levels", choices=sorted(LEVEL_SETS), help="Pilot level set (default: the design file's levels)."
@@ -62,7 +71,10 @@ def session_config(
     """The design file with only the participant, the cue (and, if given, the hand and a pilot level set) changed."""
     if not participant.strip():
         raise ValueError("the participant ID must not be empty")
-    cfg = replace(load_experiment_config(path), participant_id=participant, cue_enabled=CONDITIONS[condition])
+    cue_enabled, cue_hybrid = CONDITIONS[condition]
+    cfg = replace(
+        load_experiment_config(path), participant_id=participant, cue_enabled=cue_enabled, cue_hybrid=cue_hybrid
+    )
     if hand is not None:
         cfg = replace(cfg, dominant_hand=hand)
     if levels is not None:
@@ -118,7 +130,7 @@ def summary(cfg: ExperimentConfig, condition: str) -> str:
     noise = f"{cfg.masking_noise_type}, volume {cfg.masking_noise_volume:g}" if cfg.masking_noise else "off"
     lines = [
         ("Participant", cfg.participant_id),
-        ("Condition", f"{condition} ({'EA plus wrist cue' if cfg.cue_enabled else 'EA only'})"),
+        ("Condition", f"{condition} ({CONDITION_NAMES[condition]})"),
         ("Exploring hand", cfg.dominant_hand or "NOT SET (use --hand left|right)"),
         ("Base height", f"{cfg.base_height_mm:g} mm"),
         ("Bar width", f"{cfg.bar_width_mm:g} mm"),

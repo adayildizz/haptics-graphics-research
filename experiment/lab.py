@@ -35,6 +35,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CONDITION_LABELS = {
     "ea": "Sadece EA",
     "cue": "EA + titreşim (üst kenar darbesi)",
+    "hybrid": "Hibrit (rastgele yarısında titreşim)",
 }
 NOISE_LABELS = {"white": "beyaz", "brown": "kahverengi (brown)"}
 HAND_LABELS = {"right": "Sağ el", "left": "Sol el"}
@@ -88,7 +89,7 @@ def past_sessions(participant: str, data_dir: Path = data_logger.DATA_DIR) -> li
         except (OSError, ValueError):
             continue
         session_id = f"{participant}_{match.group(1)}"
-        condition = "cue" if snapshot.get("cue_enabled") else "ea"
+        condition = "hybrid" if snapshot.get("cue_hybrid") else ("cue" if snapshot.get("cue_enabled") else "ea")
         found.append(PastSession(session_id, condition, _main_trials(data_dir / f"{session_id}_trials.csv")))
     return found
 

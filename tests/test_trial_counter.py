@@ -87,3 +87,15 @@ def test_leaving_early_is_reported_so_the_session_can_say_it_stopped(tmp_path):
             None, None, None, None, cfg, "P01_s", tmp_path / "P01_s_trials.csv", seed=3, say=lambda _m: None
         )
     assert done is False
+
+
+def test_the_csv_row_says_whether_the_cue_was_on_in_that_trial():
+    from experiment.constant_stimuli import TrialSpec
+
+    cfg = replace(load_experiment_config(CONFIG_PATH), cue_enabled=True, cue_hybrid=True)
+    result = trial_module.TrialTimeout(elapsed_s=1.0)
+    for cue_on, expected in ((True, 1), (False, 0)):
+        spec = TrialSpec(0.1, 110.0, 100.0, "left", cue_on=cue_on)
+        assert main_module._trial_row("S", cfg, spec, 1, "timeout", result)["cue_on"] == expected
+    plain = TrialSpec(0.1, 110.0, 100.0, "left")
+    assert main_module._trial_row("S", replace(cfg, cue_hybrid=False, cue_enabled=False), plain, 1, "timeout", result)["cue_on"] == 0

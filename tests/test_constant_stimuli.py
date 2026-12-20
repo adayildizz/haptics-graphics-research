@@ -316,3 +316,47 @@ def test_wider_blocks_stay_balanced():
 def test_block_size_must_divide_the_trial_count():
     with pytest.raises(ValueError, match="divisible"):
         _cfg(trials_per_level=10, sweeps_per_block=3)
+
+
+def _hybrid_cfg(**changes):
+    from dataclasses import replace
+
+    from experiment.start import SESSION_CONFIG, session_config
+
+    return replace(session_config(SESSION_CONFIG, "P01", "hybrid", "right"), **changes)
+
+
+def test_hybrid_puts_the_cue_in_exactly_half_balanced_per_level_and_side():
+    import collections
+
+    from experiment.constant_stimuli import build_trial_sequence
+
+    cfg = _hybrid_cfg()
+    for seed in range(300):
+        trials = build_trial_sequence(cfg, seed)
+        assert len(trials) == 60 and sum(t.cue_on for t in trials) == 30
+        per_level = collections.Counter(t.level_pct for t in trials if t.cue_on)
+        assert set(per_level.values()) == {5}  # 5 of each level's 10
+        per_side = collections.Counter(t.reference_side for t in trials if t.cue_on)
+        assert per_side == {"left": 15, "right": 15}
+        per_level_side = collections.Counter((t.level_pct, t.reference_side) for t in trials if t.cue_on)
+        assert set(per_level_side.values()) <= {2, 3}  # 5 per level x side cannot split evenly: 3/2 or 2/3
+
+
+def test_hybrid_practice_is_half_with_the_cue_too():
+    import random
+
+    from experiment.constant_stimuli import build_practice_sequence
+
+    trials = build_practice_sequence(_hybrid_cfg(), random.Random(4))
+    assert len(trials) == 16 and sum(t.cue_on for t in trials) == 8
+
+
+def test_ea_and_cue_sessions_leave_cue_on_unset_and_keep_their_order():
+    from experiment.constant_stimuli import build_trial_sequence
+    from experiment.start import SESSION_CONFIG, session_config
+
+    ea = build_trial_sequence(session_config(SESSION_CONFIG, "P01", "ea"), 7)
+    cue = build_trial_sequence(session_config(SESSION_CONFIG, "P01", "cue"), 7)
+    assert all(t.cue_on is None for t in ea + cue)
+    assert [(t.level_pct, t.reference_side) for t in ea] == [(t.level_pct, t.reference_side) for t in cue]

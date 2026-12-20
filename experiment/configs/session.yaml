@@ -37,6 +37,7 @@ masking_noise_trials_only: true  # only while a trial runs (start to answer); fa
 signal_watchdog_ms: 100.0        # no plan from the main loop for this long -> signal off
 
 cue_enabled: false               # not used: experiment.start sets it from the condition (ea: off, cue: on)
+cue_hybrid: false                # not used: experiment.start sets it (hybrid: the cue in a random, balanced half)
 cue_connection: usb              # usb (the cable) | bluetooth
 cue_port: auto                   # usb: the serial port, e.g. COM5, or auto to find the ESP32
 cue_device_name: EA-CUE          # bluetooth: the ESP32's name
