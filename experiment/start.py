@@ -22,7 +22,7 @@ from pathlib import Path
 import yaml
 
 from . import constant_stimuli, data_logger
-from .config import HAPTIC_SURFACE_HEIGHT_MM, ExperimentConfig, config_to_dict, load_experiment_config
+from .config import CUE_SHAPES, HAPTIC_SURFACE_HEIGHT_MM, ExperimentConfig, config_to_dict, load_experiment_config
 from .force_session import cal_file_path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -66,9 +66,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def session_config(
-    path: Path, participant: str, condition: str, hand: str | None = None, levels: str | None = None
+    path: Path,
+    participant: str,
+    condition: str,
+    hand: str | None = None,
+    levels: str | None = None,
+    cue_shape: str | None = None,
 ) -> ExperimentConfig:
-    """The design file with only the participant, the cue (and, if given, the hand and a pilot level set) changed."""
+    """The design file with only the participant, the cue (and, if given, the hand, a pilot level set and the cue's
+    shape, config.CUE_SHAPES) changed."""
     if not participant.strip():
         raise ValueError("the participant ID must not be empty")
     cue_enabled, cue_hybrid = CONDITIONS[condition]
@@ -79,6 +85,8 @@ def session_config(
         cfg = replace(cfg, dominant_hand=hand)
     if levels is not None:
         cfg = replace(cfg, delta_max_pct=LEVEL_SETS[levels])
+    if cue_shape is not None:
+        cfg = replace(cfg, **CUE_SHAPES[cue_shape])
     tallest = cfg.base_height_mm * (1 + cfg.delta_max_pct)
     if tallest > HAPTIC_SURFACE_HEIGHT_MM:
         raise ValueError(f"the tallest bar would be {tallest:g} mm, taller than the {HAPTIC_SURFACE_HEIGHT_MM:g} mm glass")
@@ -90,6 +98,14 @@ def level_set_name(cfg: ExperimentConfig) -> str:
         if abs(cfg.delta_max_pct - value) < 1e-9:
             return name
     return "design file"
+
+
+def cue_shape_name(cfg: ExperimentConfig) -> str:
+    """Which of config.CUE_SHAPES the cue settings are, or "custom" (set by hand in the advanced settings)."""
+    for name, values in CUE_SHAPES.items():
+        if all(abs(getattr(cfg, key) - value) < 1e-9 for key, value in values.items()):
+            return name
+    return "custom"
 
 
 def main_trial_count(cfg: ExperimentConfig) -> tuple[int, int]:
@@ -124,7 +140,7 @@ def summary(cfg: ExperimentConfig, condition: str) -> str:
         force = "off"
     if cfg.cue_enabled:
         where = cfg.cue_port if cfg.cue_connection == "usb" else cfg.cue_device_name
-        cue = f"on, {cfg.cue_connection} ({where})"
+        cue = f"on, {cfg.cue_connection} ({where}), shape {cue_shape_name(cfg)}"
     else:
         cue = "off"
     noise = f"{cfg.masking_noise_type}, volume {cfg.masking_noise_volume:g}" if cfg.masking_noise else "off"

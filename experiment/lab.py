@@ -2,8 +2,8 @@
 
     python -m experiment.lab        (or double-click "Deneyi Baslat.bat" on the lab PC)
 
-The operator fills in three things: the participant code, the condition (EA only, or EA plus the cue) and the
-exploring hand. Everything else comes from the design file (``configs/session.yaml``), exactly as
+The operator fills in the participant code, the condition (EA only, EA plus the cue, or hybrid), the exploring
+hand and, for the cue, its shape (the design file's double pulse or the decaying click, config.CUE_SHAPES). Everything else comes from the design file (``configs/session.yaml``), exactly as
 ``python -m experiment.start`` uses it, so the two conditions differ only in ``cue_enabled``. The window checks
 what it can before the start (calibration file, NI card, ESP32 on USB, earlier sessions of this participant)
 and shows each as a green or red line. The full supervisor form (``experiment.gui``) is still one click away
@@ -26,9 +26,17 @@ from pathlib import Path
 import yaml
 
 from . import constant_stimuli, data_logger
-from .config import ExperimentConfig, config_to_dict
+from .config import CUE_SHAPES, ExperimentConfig, config_to_dict
 from .force_session import cal_file_path
-from .start import LEVEL_SETS, RESOLVED_CONFIG, SESSION_CONFIG, level_set_name, main_trial_count, session_config
+from .start import (
+    LEVEL_SETS,
+    RESOLVED_CONFIG,
+    SESSION_CONFIG,
+    cue_shape_name,
+    level_set_name,
+    main_trial_count,
+    session_config,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -37,6 +45,12 @@ CONDITION_LABELS = {
     "cue": "EA + titreşim (üst kenar darbesi)",
     "hybrid": "Hibrit (rastgele yarısında titreşim)",
 }
+# The cue's two shapes (config.CUE_SHAPES; Ada, 20 Dec: both tried in the lab). The first is the default.
+CUE_SHAPE_LABELS = {
+    "pulses": "Çift darbe (200 Hz, 2 × 25 ms)",
+    "click": "Sönümlü tık (150 Hz, 40 ms)",
+}
+CUE_SHAPE_SHORT = {"pulses": "çift darbe", "click": "sönümlü tık", "custom": "özel (gelişmiş ayarlar)"}
 NOISE_LABELS = {"white": "beyaz", "brown": "kahverengi (brown)"}
 HAND_LABELS = {"right": "Sağ el", "left": "Sol el"}
 PARTICIPANT_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -56,8 +70,13 @@ class Check:
 @dataclass(frozen=True)
 class PastSession:
     session_id: str
-    condition: str  # "ea" | "cue"
+    condition: str  # "ea" | "cue" | "hybrid"
     trials: int  # main-block trials answered (practice excluded)
+    cue_shape: str = ""  # "pulses" | "click" | "custom" for sessions with the cue, "" without
+
+    @property
+    def cue_shape_suffix(self) -> str:
+        return f", {CUE_SHAPE_SHORT[self.cue_shape]}" if self.cue_shape else ""
 
 
 # --------------------------------------------------------------------------------------------------- checks
@@ -90,8 +109,19 @@ def past_sessions(participant: str, data_dir: Path = data_logger.DATA_DIR) -> li
             continue
         session_id = f"{participant}_{match.group(1)}"
         condition = "hybrid" if snapshot.get("cue_hybrid") else ("cue" if snapshot.get("cue_enabled") else "ea")
-        found.append(PastSession(session_id, condition, _main_trials(data_dir / f"{session_id}_trials.csv")))
+        shape = _snapshot_cue_shape(snapshot) if condition != "ea" else ""
+        found.append(PastSession(session_id, condition, _main_trials(data_dir / f"{session_id}_trials.csv"), shape))
     return found
+
+
+def _snapshot_cue_shape(snapshot: dict) -> str:
+    """The cue shape a session's config snapshot used ("" if it has no pattern); before the click, pulses."""
+    if "cue_frequency_hz" not in snapshot:
+        return ""
+    for name, values in CUE_SHAPES.items():
+        if all(abs(float(snapshot.get(key, 0.0)) - value) < 1e-9 for key, value in values.items()):
+            return name
+    return "custom"
 
 
 def _read_rows(path: Path) -> list[dict]:
@@ -172,7 +202,7 @@ def check_history(participant: str, condition: str, sessions: list[PastSession])
         )
     if not sessions:
         return Check("Önceki oturumlar", OK, "Bu katılımcının kaydı yok: ilk oturum.")
-    done = ", ".join(f"{CONDITION_LABELS[s.condition]} ({s.trials} deneme)" for s in sessions)
+    done = ", ".join(f"{CONDITION_LABELS[s.condition]}{s.cue_shape_suffix} ({s.trials} deneme)" for s in sessions)
     if any(s.condition == condition for s in sessions):
         return Check(
             "Önceki oturumlar",
@@ -196,12 +226,23 @@ def design_summary(cfg: ExperimentConfig) -> str:
     """The fixed design in two short lines, so the operator sees what will run without being able to change it."""
     levels = ", ".join(f"{level * 100:+g}%" for level in constant_stimuli.compute_levels(cfg))
     n_main, n_catch = main_trial_count(cfg)
-    return (
-        f"Referans {cfg.base_height_mm:g} mm, çubuk {cfg.bar_width_mm:g} mm, "
+    noise = NOISE_LABELS.get(cfg.masking_noise_type, cfg.masking_noise_type) if cfg.masking_noise else "kapalı"
+    text = (
+        f"Referans {cfg.base_height_mm:g} mm, çubuk {cfg.bar_width_mm:g} mm,\n"
         f"seviyeler {levels} (set: {level_set_name(cfg)})\n"
         f"Alıştırma {cfg.n_practice_trials} deneme, ana blok {n_main} deneme ({n_catch} kontrol), "
-        f"süre sınırı {cfg.response_timeout_s:g} sn, gürültü {NOISE_LABELS.get(cfg.masking_noise_type, cfg.masking_noise_type) if cfg.masking_noise else 'kapalı'}"
+        f"süre sınırı {cfg.response_timeout_s:g} sn, gürültü {noise}"
     )
+    if cfg.cue_enabled:
+        text += f"\nTitreşim: {CUE_SHAPE_SHORT[cue_shape_name(cfg)]}, {cue_pattern_text(cfg)}"
+    return text
+
+
+def cue_pattern_text(cfg: ExperimentConfig) -> str:
+    """The PATTERN line the session sends to the ESP32, so the operator can match it with the serial monitor."""
+    from .cue_link import CuePattern
+
+    return CuePattern.from_config(cfg).line
 
 
 def session_result(participant: str, data_dir: Path = data_logger.DATA_DIR) -> str:
@@ -216,7 +257,7 @@ def session_result(participant: str, data_dir: Path = data_logger.DATA_DIR) -> s
         return f"{last.session_id}: ana bloktan cevap kaydedilmedi."
     correct = sum(str(row.get("correct")) == "1" for row in main_rows)
     return (
-        f"{last.session_id} ({CONDITION_LABELS[last.condition]}): {len(main_rows)} deneme, "
+        f"{last.session_id} ({CONDITION_LABELS[last.condition]}{last.cue_shape_suffix}): {len(main_rows)} deneme, "
         f"%{100 * correct / len(main_rows):.0f} doğru."
     )
 
@@ -256,8 +297,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     level_set = parse_args(argv).levels
     root = tk.Tk()
     root.title("Deney Başlatıcı" + (f" — seviye seti: {level_set}" if level_set else ""))
-    root.geometry("640x700")
-    root.minsize(560, 600)
+    root.geometry("660x880")
+    root.minsize(580, 860)
 
     base = ("TkDefaultFont", 13)
     big = ("TkDefaultFont", 20, "bold")
@@ -268,6 +309,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     participant_var = tk.StringVar()
     condition_var = tk.StringVar(value="")
     hand_var = tk.StringVar(value="")
+    shape_var = tk.StringVar(value=next(iter(CUE_SHAPE_LABELS)))  # the design file's pattern by default
     windowed_var = tk.BooleanVar(value=False)
     state: dict = {"process": None, "cfg": None}
 
@@ -275,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     frame.pack(fill="both", expand=True)
 
     tk.Label(frame, text="Çubuk Yüksekliği Deneyi", font=big).pack(anchor="w")
-    ttk.Label(frame, text="Üç adımı doldur, kontroller yeşilse Başlat'a bas.", style="Small.TLabel").pack(
+    ttk.Label(frame, text="Adımları doldur, kontroller yeşilse Başlat'a bas.", style="Small.TLabel").pack(
         anchor="w", pady=(0, 4 if level_set else 16)
     )
     if level_set:
@@ -301,6 +343,15 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
         ttk.Radiobutton(hand_row, text=label, value=key, variable=hand_var, style="Big.TRadiobutton").pack(
             side="left", padx=(0, 24)
         )
+
+    tk.Label(frame, text="4. Titreşim deseni (sadece titreşimli koşullarda)", font=base).pack(anchor="w", pady=(12, 0))
+    shape_row = ttk.Frame(frame)
+    shape_row.pack(anchor="w", padx=12)
+    shape_buttons = []
+    for key, label in CUE_SHAPE_LABELS.items():
+        button = ttk.Radiobutton(shape_row, text=label, value=key, variable=shape_var, style="Big.TRadiobutton")
+        button.pack(anchor="w")
+        shape_buttons.append(button)
 
     checks_box = ttk.LabelFrame(frame, text="Hazırlık kontrolü", padding=10)
     checks_box.pack(fill="x", pady=(16, 8))
@@ -335,12 +386,20 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
             return None, [], "Koşulu seç."
         if not hand_var.get():
             return None, [], "Keşif elini seç."
+        with_cue = condition_var.get() != "ea"
         cfg = session_config(
-            SESSION_CONFIG, participant_var.get().strip(), condition_var.get(), hand_var.get(), level_set
+            SESSION_CONFIG,
+            participant_var.get().strip(),
+            condition_var.get(),
+            hand_var.get(),
+            level_set,
+            shape_var.get() if with_cue else None,
         )
         return cfg, readiness(cfg, condition_var.get()), None
 
     def refresh(*_args) -> None:
+        for button in shape_buttons:
+            button.configure(state="disabled" if condition_var.get() == "ea" else "normal")
         for child in checks_frame.winfo_children():
             child.destroy()
         try:
@@ -382,7 +441,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
             state["process"] = None
             return
         start_button.configure(bg="#b8b8b8")
-        result_var.set(f"Oturum çalışıyor: {cfg.participant_id}, {CONDITION_LABELS[condition_var.get()]}…")
+        shape = f", {CUE_SHAPE_SHORT[cue_shape_name(cfg)]}" if cfg.cue_enabled else ""
+        result_var.set(f"Oturum çalışıyor: {cfg.participant_id}, {CONDITION_LABELS[condition_var.get()]}{shape}…")
         start_button.configure(state="disabled")
         root.withdraw()
         threading.Thread(target=wait, args=(cfg.participant_id,), daemon=True).start()
@@ -400,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
         refresh()
 
     start_button.configure(command=on_start)
-    for var in (participant_var, condition_var, hand_var):
+    for var in (participant_var, condition_var, hand_var, shape_var):
         var.trace_add("write", refresh)
     refresh()
     root.mainloop()

@@ -47,13 +47,27 @@ class CuePattern:
     pulse_ms: float
     gap_ms: float  # between two pulses; not used when there is one
     amplitude: float  # fraction of the amplifier's full scale
+    decay_ms: float = 0.0  # 0: flat bursts; above 0: decaying click (config.CUE_SHAPES)
 
     def __post_init__(self) -> None:
-        check_cue_pattern(self.frequency_hz, self.pulse_count, self.pulse_ms, self.gap_ms, self.amplitude)
+        check_cue_pattern(
+            self.frequency_hz, self.pulse_count, self.pulse_ms, self.gap_ms, self.amplitude, self.decay_ms
+        )
 
     @classmethod
     def from_config(cls, cfg) -> CuePattern:
-        return cls(cfg.cue_frequency_hz, cfg.cue_pulse_count, cfg.cue_pulse_ms, cfg.cue_gap_ms, cfg.cue_amplitude)
+        return cls(
+            cfg.cue_frequency_hz,
+            cfg.cue_pulse_count,
+            cfg.cue_pulse_ms,
+            cfg.cue_gap_ms,
+            cfg.cue_amplitude,
+            cfg.cue_decay_ms,
+        )
+
+    @property
+    def is_click(self) -> bool:
+        return self.decay_ms > 0
 
     @property
     def total_ms(self) -> float:
@@ -61,8 +75,11 @@ class CuePattern:
 
     @property
     def values(self) -> str:
-        """The five values in the PATTERN line's order: "200 2 25 30 0.2"."""
-        return f"{self.frequency_hz:g} {self.pulse_count} {self.pulse_ms:g} {self.gap_ms:g} {self.amplitude:g}"
+        """The values in the PATTERN line's order: "200 2 25 30 0.2"; a click adds its decay: "150 1 40 0 0.15 13".
+
+        Flat bursts send five values, so firmware without the click still takes them."""
+        values = f"{self.frequency_hz:g} {self.pulse_count} {self.pulse_ms:g} {self.gap_ms:g} {self.amplitude:g}"
+        return f"{values} {self.decay_ms:g}" if self.is_click else values
 
     @property
     def line(self) -> str:
@@ -70,20 +87,29 @@ class CuePattern:
         return f"PATTERN {self.values}"
 
     def short(self) -> str:
-        """For the start screen: "2 x 25 ms at 200 Hz, 0.2"."""
+        """For the start screen: "2 x 25 ms at 200 Hz, 0.2" or "click 40 ms (decay 13 ms) at 150 Hz, 0.15"."""
+        if self.is_click:
+            count = f"{self.pulse_count} x " if self.pulse_count > 1 else ""
+            return (
+                f"{count}click {self.pulse_ms:g} ms (decay {self.decay_ms:g} ms) at {self.frequency_hz:g} Hz, "
+                f"{self.amplitude:g}"
+            )
         return f"{self.pulse_count} x {self.pulse_ms:g} ms at {self.frequency_hz:g} Hz, {self.amplitude:g}"
 
     def long(self) -> str:
         """For the console: "2 x 25 ms, 30 ms apart, at 200 Hz, amplitude 0.2 (80 ms in all)"."""
         apart = f", {self.gap_ms:g} ms apart," if self.pulse_count > 1 else ""
+        shape = f" decaying click (decay {self.decay_ms:g} ms)" if self.is_click else ""
         return (
-            f"{self.pulse_count} x {self.pulse_ms:g} ms{apart} at {self.frequency_hz:g} Hz, "
+            f"{self.pulse_count} x {self.pulse_ms:g} ms{shape}{apart} at {self.frequency_hz:g} Hz, "
             f"amplitude {self.amplitude:g} ({self.total_ms:g} ms in all)"
         )
 
 
 # The pattern currently in the firmware, and a single longer, lower pulse: the try-out's two candidates by default.
 TRY_CANDIDATES = (CuePattern(200.0, 2, 25.0, 30.0, 0.2), CuePattern(150.0, 1, 40.0, 0.0, 0.2))
+# The launcher's two shapes (config.CUE_SHAPES), for "python -m experiment.cue_link try --pattern ...":
+# pulses 200,2,25,30,0.2 and click 150,1,40,0,0.15,13.
 
 # What became of a PATTERN line (PatternStatus.state).
 PATTERN_NOT_SENT = "not sent"  # not connected yet
@@ -93,7 +119,7 @@ PATTERN_IGNORED = "ignored"  # the ESP32 reported the line as unknown: old firmw
 PATTERN_NO_REPLY = "no reply"  # nothing came back over USB in time: old firmware, most likely
 PATTERN_UNCHECKED = "unchecked"  # sent over Bluetooth, where the ESP32's answer goes to its serial monitor only
 
-_PATTERN_OK = re.compile(r"PATTERN OK (\S+) (\S+) (\S+) (\S+) (\S+) \((\S+) ms\)")
+_PATTERN_OK = re.compile(r"PATTERN OK (\S+) (\S+) (\S+) (\S+) (\S+)(?: (\S+))? \((\S+) ms\)")
 
 
 @dataclass(frozen=True)
@@ -146,9 +172,10 @@ def parse_pattern_reply(reply: str | None, sent: CuePattern) -> PatternStatus:
         return PatternStatus(PATTERN_ERROR, f"unexpected answer: {reply}")
     try:
         echoed = [float(value) for value in match.groups()[:5]]
+        echoed.append(float(match.group(6)) if match.group(6) is not None else 0.0)  # no decay: flat bursts
     except ValueError:
         return PatternStatus(PATTERN_ERROR, f"unexpected answer: {reply}")
-    expected = [sent.frequency_hz, sent.pulse_count, sent.pulse_ms, sent.gap_ms, sent.amplitude]
+    expected = [sent.frequency_hz, sent.pulse_count, sent.pulse_ms, sent.gap_ms, sent.amplitude, sent.decay_ms]
     if not all(math.isclose(a, b, rel_tol=1e-4, abs_tol=1e-6) for a, b in zip(echoed, expected)):
         return PatternStatus(PATTERN_ERROR, f"the ESP32 confirmed other values: {reply}")
     return PatternStatus(PATTERN_CONFIRMED, reply)
@@ -519,19 +546,21 @@ def _add_link_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def parse_pattern(text: str) -> CuePattern:
-    """A --pattern value: "frequency_hz,pulse_count,pulse_ms,gap_ms,amplitude", e.g. "200,2,25,30,0.2"."""
+    """A --pattern value: "frequency_hz,pulse_count,pulse_ms,gap_ms,amplitude[,decay_ms]", e.g. "200,2,25,30,0.2"
+    or the decaying click "150,1,40,0,0.15,13"."""
     parts = [part.strip() for part in text.split(",")]
-    if len(parts) != 5:
+    if len(parts) not in (5, 6):
         raise argparse.ArgumentTypeError(
-            f"{text!r}: expected five values, frequency_hz,pulse_count,pulse_ms,gap_ms,amplitude"
+            f"{text!r}: expected five or six values, frequency_hz,pulse_count,pulse_ms,gap_ms,amplitude[,decay_ms]"
         )
     try:
         frequency_hz, pulse_ms, gap_ms, amplitude = (float(parts[i]) for i in (0, 2, 3, 4))
         pulse_count = int(parts[1])
+        decay_ms = float(parts[5]) if len(parts) == 6 else 0.0
     except ValueError:
         raise argparse.ArgumentTypeError(f"{text!r}: not numbers (pulse_count is a whole number)") from None
     try:
-        return CuePattern(frequency_hz, pulse_count, pulse_ms, gap_ms, amplitude)
+        return CuePattern(frequency_hz, pulse_count, pulse_ms, gap_ms, amplitude, decay_ms)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(f"{text!r}: {exc}") from None
 

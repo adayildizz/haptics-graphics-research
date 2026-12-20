@@ -35,18 +35,24 @@ static const int I2S_LRC_PIN = 6;   // MAX98357A LRC
 static const int I2S_DIN_PIN = 7;   // MAX98357A DIN
 static constexpr uint32_t SAMPLE_RATE_HZ = 48000;
 
-// The pattern: pulseCount sine bursts of pulseMs each, gapMs apart, each starting and ending with a smooth RAMP_MS
-// ramp. The PC sends its own with a PATTERN line; DEFAULT_PATTERN plays until one arrives (after every restart).
+// The pattern: pulseCount sine bursts of pulseMs each, gapMs apart. Two shapes:
+//  - decayMs 0 (bursts): each burst starts and ends with a smooth RAMP_MS ramp and is flat in between.
+//  - decayMs > 0 (decaying click, after the lab's other click sketch): a CLICK_ATTACK_MS linear rise, then
+//    exp(-t / decayMs), and a CLICK_FADE_MS linear fade to zero at the end.
+// The PC sends its own with a PATTERN line; DEFAULT_PATTERN plays until one arrives (after every restart).
 struct Pattern {
   float frequencyHz;
   int pulseCount;
   float pulseMs;
   float gapMs;      // between two pulses; not used when there is one
   float amplitude;  // fraction of the amplifier's full scale
+  float decayMs;    // 0: flat bursts; above 0: decaying click with this time constant
 };
 // Placeholders. Nothing is decided yet.
-static const Pattern DEFAULT_PATTERN = {200.0f, 2, 25.0f, 30.0f, 0.2f};
+static const Pattern DEFAULT_PATTERN = {200.0f, 2, 25.0f, 30.0f, 0.2f, 0.0f};
 static constexpr uint32_t RAMP_MS = 5;  // fixed
+static constexpr float CLICK_ATTACK_MS = 2.0f;  // decaying click: fixed, as in the other sketch
+static constexpr float CLICK_FADE_MS = 5.0f;
 
 // What a PATTERN line may ask for. The PC checks the same limits before it sends one (CUE_* in
 // experiment/config.py): change both together.
@@ -56,6 +62,8 @@ static constexpr int MAX_PULSE_COUNT = 4;
 static constexpr float MIN_PULSE_MS = 2 * RAMP_MS;  // the two ramps must fit in a pulse
 static constexpr float MAX_PULSE_MS = 100.0f;
 static constexpr float MAX_GAP_MS = 100.0f;
+static constexpr float MIN_DECAY_MS = 1.0f;  // decayMs is 0 (bursts) or in MIN_DECAY_MS-MAX_DECAY_MS
+static constexpr float MAX_DECAY_MS = 100.0f;
 static constexpr uint32_t MAX_PATTERN_MS = 250;  // what the sample buffer holds
 // Fraction of the amplifier's full scale. Raise it only after measuring the voltage across the Haptuator with the
 // oscilloscope (at most 3.0 V) at this amplitude, and raise CUE_AMPLITUDE_MAX on the PC with it.
@@ -123,6 +131,8 @@ static bool patternIsValid(const Pattern &p, char *reason, size_t reasonSize) {
     snprintf(reason, reasonSize, "pulse_ms must be %g-%g", MIN_PULSE_MS, MAX_PULSE_MS);
   } else if (!(p.gapMs >= 0.0f && p.gapMs <= MAX_GAP_MS)) {
     snprintf(reason, reasonSize, "gap_ms must be 0-%g", MAX_GAP_MS);
+  } else if (!(p.decayMs == 0.0f || (p.decayMs >= MIN_DECAY_MS && p.decayMs <= MAX_DECAY_MS))) {
+    snprintf(reason, reasonSize, "decay_ms must be 0 (bursts) or %g-%g", MIN_DECAY_MS, MAX_DECAY_MS);
   } else if (!(p.amplitude > 0.0f && p.amplitude <= AMPLITUDE_MAX)) {
     snprintf(reason, reasonSize, "amplitude must be above 0 and at most %g", AMPLITUDE_MAX);
   } else if (patternMs(p) > MAX_PATTERN_MS + 0.01f || patternFrameCount(p) > MAX_PATTERN_FRAMES) {
@@ -149,9 +159,19 @@ static size_t buildPattern(const Pattern &p) {
       memset(&samples[2 * frame], 0, 2 * sizeof(int16_t) * gapFrames);
       frame += gapFrames;
     }
+    const size_t attackFrames = framesFor(CLICK_ATTACK_MS);
+    const size_t fadeFrames = framesFor(CLICK_FADE_MS);
     for (size_t n = 0; n < pulseFrames; n++, frame++) {
       float envelope = 1.0f;
-      if (n < rampFrames) {
+      if (p.decayMs > 0.0f) {
+        envelope = expf(-(1000.0f * n / SAMPLE_RATE_HZ) / p.decayMs);
+        if (n < attackFrames) {
+          envelope *= (float)n / attackFrames;
+        }
+        if (pulseFrames - n < fadeFrames) {
+          envelope *= (float)(pulseFrames - n) / fadeFrames;
+        }
+      } else if (n < rampFrames) {
         envelope = 0.5f * (1.0f - cosf((float)PI * n / rampFrames));
       } else if (n >= pulseFrames - rampFrames) {
         envelope = 0.5f * (1.0f - cosf((float)PI * (pulseFrames - n) / rampFrames));
@@ -182,9 +202,10 @@ static void playerTask(void *) {
   }
 }
 
-// "PATTERN <frequency_hz> <pulse_count> <pulse_ms> <gap_ms> <amplitude>", e.g. "PATTERN 200 2 25 30 0.2". Checks it,
-// hands it to the player task (so it plays from the next message on) and answers on the serial port with one line:
-// "PATTERN OK <the five values> (<total> ms)" or "PATTERN ERROR <reason>". A refused pattern changes nothing.
+// "PATTERN <frequency_hz> <pulse_count> <pulse_ms> <gap_ms> <amplitude> [<decay_ms>]", e.g. "PATTERN 200 2 25 30 0.2"
+// (flat bursts) or "PATTERN 150 1 40 0 0.15 13" (decaying click). Checks it, hands it to the player task (so it plays
+// from the next message on) and answers on the serial port with one line: "PATTERN OK <the values, decay_ms only
+// when above 0> (<total> ms)" or "PATTERN ERROR <reason>". A refused pattern changes nothing.
 static void handlePattern(const char *text, size_t length) {
   char reason[96];
   char line[96];
@@ -195,27 +216,28 @@ static void handlePattern(const char *text, size_t length) {
   } else {
     memcpy(line, text, length);
     line[length] = '\0';
-    char *fields[6];
+    char *fields[7];
     int fieldCount = 0;
     char *save = nullptr;
     strtok_r(line, " ", &save);  // "PATTERN"
     for (char *token = strtok_r(nullptr, " ", &save); token != nullptr; token = strtok_r(nullptr, " ", &save)) {
-      if (fieldCount < 6) {
+      if (fieldCount < 7) {
         fields[fieldCount] = token;
       }
       fieldCount++;
     }
-    if (fieldCount != 5) {
-      snprintf(reason, sizeof(reason), "expected 5 values: frequency_hz pulse_count pulse_ms gap_ms amplitude");
+    if (fieldCount != 5 && fieldCount != 6) {
+      snprintf(reason, sizeof(reason), "expected 5 or 6 values: frequency_hz pulse_count pulse_ms gap_ms amplitude [decay_ms]");
     } else {
-      char *ends[5];
+      char *ends[6];
       p.frequencyHz = strtof(fields[0], &ends[0]);
       const long count = strtol(fields[1], &ends[1], 10);
       p.pulseMs = strtof(fields[2], &ends[2]);
       p.gapMs = strtof(fields[3], &ends[3]);
       p.amplitude = strtof(fields[4], &ends[4]);
+      p.decayMs = fieldCount == 6 ? strtof(fields[5], &ends[5]) : 0.0f;
       int bad = -1;
-      for (int i = 0; i < 5 && bad < 0; i++) {
+      for (int i = 0; i < fieldCount && bad < 0; i++) {
         if (ends[i] == fields[i] || *ends[i] != '\0') {
           bad = i;
         }
@@ -243,8 +265,13 @@ static void handlePattern(const char *text, size_t length) {
     Serial.printf("PATTERN ERROR %s\n", reason);
     return;
   }
-  Serial.printf("PATTERN OK %g %d %g %g %g (%g ms)\n", p.frequencyHz, p.pulseCount, p.pulseMs, p.gapMs, p.amplitude,
-                patternMs(p));
+  if (p.decayMs > 0.0f) {
+    Serial.printf("PATTERN OK %g %d %g %g %g %g (%g ms)\n", p.frequencyHz, p.pulseCount, p.pulseMs, p.gapMs,
+                  p.amplitude, p.decayMs, patternMs(p));
+  } else {
+    Serial.printf("PATTERN OK %g %d %g %g %g (%g ms)\n", p.frequencyHz, p.pulseCount, p.pulseMs, p.gapMs, p.amplitude,
+                  patternMs(p));
+  }
 }
 
 static bool isPatternLine(const char *text, size_t length) {

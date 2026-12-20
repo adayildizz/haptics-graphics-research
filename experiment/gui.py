@@ -106,6 +106,7 @@ FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
         ("cue_pulse_ms", "Her darbenin süresi (ms)", "float"),
         ("cue_gap_ms", "Darbeler arası boşluk (ms)", "float"),
         ("cue_amplitude", "Genlik (tam ölçeğin oranı)", "float"),
+        ("cue_decay_ms", "Sönüm süresi (ms, 0 = düz darbe)", "float"),
     ]),
 ]
 
@@ -247,6 +248,11 @@ FIELD_HELP: dict[str, str] = {
     "cue_amplitude": "Amplifikatörün tam ölçeğinin oranı: 0'dan büyük, en çok 0.2. Haptuatörün üstündeki gerilim "
     "osiloskopla ölçülüp 3.0 V'un altında kaldığı görülene kadar 0.2 sınırı kalkmaz (firmware'de de aynı sınır "
     "var).",
+    "cue_decay_ms": "0 ise darbeler düzdür (5 ms yumuşak başlar ve biter). 0'dan büyükse (1-100 ms) her darbe "
+    "sönümlü bir tık olur: 2 ms'de yükselir, bu zaman sabitiyle üstel olarak azalır, son 5 ms'de sıfıra iner "
+    "(laboratuvardaki diğer ESP32 kodunun tıkı: 150 Hz, 40 ms, 13 ms, 0.15). Başlatıcıdaki 'Titreşim deseni' "
+    "seçimi bunu ve üstteki desen ayarlarını birlikte değiştirir. Sönümlü tık için ESP32'ye yeni firmware "
+    "yüklenmiş olmalı; eskisi PATTERN satırını reddeder.",
     "blind_test_mode": "Dokunulacak iki sütun tam ekran yüksekliğinde beyaz şeritlerle işaretlenir "
     "(konumlarını bulmak kör bir arama olmasın diye), ama şeritlerin içindeki gerçek yükseklik "
     "çubukları hiç çizilmez -- yükseklik test edilen şey olduğu için ekrandan okunamamalı, sadece "

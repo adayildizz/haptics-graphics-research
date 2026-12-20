@@ -615,7 +615,7 @@ def test_try_out_arguments_and_the_two_default_candidates():
     [
         (["--pattern", "50,2,25,30,0.2"], "cue_frequency_hz"),
         (["--pattern", "200,2,25,30,0.3"], "cue_amplitude"),
-        (["--pattern", "200,2,25"], "expected five values"),
+        (["--pattern", "200,2,25"], "expected five or six values"),
         (["--pattern", "200,2.5,25,30,0.2"], "whole number"),
         (["--repeat", "0"], "--repeat"),
         (["--pause", "-1"], "--pause"),
@@ -671,3 +671,43 @@ def test_the_supervisor_form_has_the_five_pattern_settings():
     help_text = " ".join(gui.FIELD_HELP[key] for key in rows if key.startswith("cue_"))
     assert "İki darbe arası en az (ms)" in help_text and "python -m experiment.cue_link try" in help_text
     assert "osiloskop" in gui.FIELD_HELP["cue_amplitude"]
+
+
+CLICK = CuePattern(150.0, 1, 40.0, 0.0, 0.15, 13.0)  # config.CUE_SHAPES["click"]
+
+
+def test_the_decaying_click_adds_its_decay_as_a_sixth_value():
+    assert CLICK.line == "PATTERN 150 1 40 0 0.15 13"
+    assert DEFAULT_PATTERN.line == "PATTERN 200 2 25 30 0.2"  # flat bursts: five values, old firmware takes them
+    assert CLICK.short() == "click 40 ms (decay 13 ms) at 150 Hz, 0.15"
+    assert CLICK.long() == "1 x 40 ms decaying click (decay 13 ms) at 150 Hz, amplitude 0.15 (40 ms in all)"
+    from experiment.cue_link import parse_pattern
+
+    assert parse_pattern("150,1,40,0,0.15,13") == CLICK
+    with pytest.raises(ValueError, match="cue_decay_ms"):
+        CuePattern(150.0, 1, 40.0, 0.0, 0.15, 0.5)
+
+
+def test_the_click_from_the_launcher_reaches_the_esp32():
+    from dataclasses import replace
+
+    from experiment.config import CUE_SHAPES
+
+    assert CuePattern.from_config(replace(config(), **CUE_SHAPES["click"])) == CLICK
+
+
+@pytest.mark.parametrize(
+    ("reply", "state"),
+    [
+        ("PATTERN OK 150 1 40 0 0.15 13 (40 ms)", PATTERN_CONFIRMED),
+        ("PATTERN OK 150 1 40 0 0.15 (40 ms)", PATTERN_ERROR),  # decay dropped: it would play a flat burst
+        ("PATTERN OK 150 1 40 0 0.15 12 (40 ms)", PATTERN_ERROR),
+        ("PATTERN ERROR expected 5 values: frequency_hz pulse_count pulse_ms gap_ms amplitude", PATTERN_ERROR),
+    ],
+)
+def test_the_esp32s_answer_to_a_click_is_understood(reply, state):
+    assert parse_pattern_reply(reply, CLICK).state == state
+
+
+def test_a_flat_pattern_is_not_confirmed_by_a_click_answer():
+    assert parse_pattern_reply("PATTERN OK 200 2 25 30 0.2 5 (80 ms)", DEFAULT_PATTERN).state == PATTERN_ERROR

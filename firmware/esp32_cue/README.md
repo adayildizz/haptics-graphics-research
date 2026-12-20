@@ -57,8 +57,9 @@ smooth 5 ms ramp (`RAMP_MS`, fixed), so it does not click. The PC sets it with o
 Bluetooth like the other messages:
 
 ```
-PATTERN <frequency_hz> <pulse_count> <pulse_ms> <gap_ms> <amplitude>
+PATTERN <frequency_hz> <pulse_count> <pulse_ms> <gap_ms> <amplitude> [<decay_ms>]
 PATTERN 200 2 25 30 0.2
+PATTERN 150 1 40 0 0.15 13
 ```
 
 | Value | Allowed | |
@@ -68,6 +69,13 @@ PATTERN 200 2 25 30 0.2
 | `pulse_ms` | 10–100 ms | each pulse; at least the two 5 ms ramps |
 | `gap_ms` | 0–100 ms | between two pulses; not used when `pulse_count` is 1 |
 | `amplitude` | above 0, at most 0.2 | fraction of the amplifier's full scale (`AMPLITUDE_MAX`) |
+| `decay_ms` | left out or 0, or 1–100 ms | 0: flat bursts with the 5 ms ramps. Above 0: a **decaying click** instead: each pulse rises linearly in 2 ms, falls as `exp(-t / decay_ms)` and fades linearly to zero in its last 5 ms |
+
+The decaying click is the shape of the lab's other ESP32 sketch (150 Hz, one 40 ms click, 2 ms attack, 13 ms decay,
+5 ms fade, 5000 / 32767 = 0.15 of full scale). The launcher offers both shapes ("Titreşim deseni"); the second line
+above is its click. That sketch's other differences (any byte triggers, 45 ms cooldown, 16 kHz, other pins) are
+not taken over. Firmware from before the click answers a six-value line with `PATTERN ERROR expected 5 values`:
+upload this sketch before trying the click.
 
 The whole pattern, `pulse_count × pulse_ms + (pulse_count − 1) × gap_ms`, may last at most 250 ms (what the
 sample buffer holds). The PC checks the same limits before it sends a pattern (`CUE_*` in `experiment/config.py`),
@@ -76,8 +84,8 @@ messages, so one pattern ends before the next can start. Change the limits in bo
 
 The ESP32 answers on the serial port (the USB cable, and the serial monitor) with one line:
 
-- `PATTERN OK 200 2 25 30 0.2 (80 ms)`: the five values as it read them and the pattern's length. It plays this
-  pattern from the next message on.
+- `PATTERN OK 200 2 25 30 0.2 (80 ms)`: the five values as it read them and the pattern's length (for a click
+  the decay too: `PATTERN OK 150 1 40 0 0.15 13 (40 ms)`). It plays this pattern from the next message on.
 - `PATTERN ERROR <reason>`, for example `PATTERN ERROR amplitude must be above 0 and at most 0.2`: nothing
   changes; the pattern it had stays.
 

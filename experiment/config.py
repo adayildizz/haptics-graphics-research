@@ -61,6 +61,17 @@ CUE_PATTERN_MAX_MS = 250.0  # what the firmware's sample buffer holds
 # Fraction of the amplifier's full scale. Raise it (here and AMPLITUDE_MAX in the firmware) only after measuring the
 # voltage across the Haptuator with the oscilloscope and keeping it under 3.0 V.
 CUE_AMPLITUDE_MAX = 0.2
+# Decaying click (Ada, 20 Dec: the lab's other ESP32 sketch, as a second mode): cue_decay_ms above 0 shapes each pulse
+# as a 2 ms rise, exp(-t / cue_decay_ms) and a 5 ms fade at the end (fixed in the firmware). 0 keeps flat bursts.
+CUE_DECAY_MS_RANGE = (1.0, 100.0)
+# The two shapes the launcher offers. "pulses" is the design file's pattern; "click" is the other sketch's
+# 150 Hz, 40 ms, 13 ms decay click, at its 5000 / 32767 = 0.15 of full scale.
+CUE_SHAPES = {
+    "pulses": {"cue_frequency_hz": 200.0, "cue_pulse_count": 2, "cue_pulse_ms": 25.0, "cue_gap_ms": 30.0,
+               "cue_amplitude": 0.2, "cue_decay_ms": 0.0},
+    "click": {"cue_frequency_hz": 150.0, "cue_pulse_count": 1, "cue_pulse_ms": 40.0, "cue_gap_ms": 0.0,
+              "cue_amplitude": 0.15, "cue_decay_ms": 13.0},
+}
 
 
 def cue_pattern_total_ms(pulse_count: int, pulse_ms: float, gap_ms: float) -> float:
@@ -68,7 +79,9 @@ def cue_pattern_total_ms(pulse_count: int, pulse_ms: float, gap_ms: float) -> fl
     return pulse_count * pulse_ms + (pulse_count - 1) * gap_ms
 
 
-def check_cue_pattern(frequency_hz: float, pulse_count: int, pulse_ms: float, gap_ms: float, amplitude: float) -> None:
+def check_cue_pattern(
+    frequency_hz: float, pulse_count: int, pulse_ms: float, gap_ms: float, amplitude: float, decay_ms: float = 0.0
+) -> None:
     """Raise ValueError, naming the setting, if the ESP32 would refuse this pulse pattern."""
     low, high = CUE_FREQUENCY_RANGE_HZ
     if not low <= frequency_hz <= high:
@@ -87,6 +100,9 @@ def check_cue_pattern(frequency_hz: float, pulse_count: int, pulse_ms: float, ga
     low, high = CUE_GAP_MS_RANGE
     if not low <= gap_ms <= high:
         raise ValueError(f"cue_gap_ms must be {low:g}-{high:g} ms, got {gap_ms!r}")
+    low, high = CUE_DECAY_MS_RANGE
+    if not (decay_ms == 0 or low <= decay_ms <= high):
+        raise ValueError(f"cue_decay_ms must be 0 (flat bursts) or {low:g}-{high:g} ms, got {decay_ms!r}")
     if not 0 < amplitude <= CUE_AMPLITUDE_MAX:
         raise ValueError(
             f"cue_amplitude must be above 0 and at most {CUE_AMPLITUDE_MAX:g} (the limit stays until the voltage "
@@ -168,6 +184,7 @@ class ExperimentConfig:
     cue_pulse_ms: float = 25.0
     cue_gap_ms: float = 30.0  # between two pulses
     cue_amplitude: float = 0.20  # fraction of the amplifier's full scale, at most CUE_AMPLITUDE_MAX
+    cue_decay_ms: float = 0.0  # 0: flat bursts; above 0: decaying click (CUE_SHAPES["click"]); needs new firmware
 
     # Hardware
     carrier_freq_hz: float = 125.0
@@ -255,7 +272,12 @@ class ExperimentConfig:
         if self.cue_min_interval_ms <= 0:
             raise ValueError("cue_min_interval_ms must be > 0: there is one Haptuator, one pulse at a time")
         check_cue_pattern(
-            self.cue_frequency_hz, self.cue_pulse_count, self.cue_pulse_ms, self.cue_gap_ms, self.cue_amplitude
+            self.cue_frequency_hz,
+            self.cue_pulse_count,
+            self.cue_pulse_ms,
+            self.cue_gap_ms,
+            self.cue_amplitude,
+            self.cue_decay_ms,
         )
         pattern_ms = cue_pattern_total_ms(self.cue_pulse_count, self.cue_pulse_ms, self.cue_gap_ms)
         if pattern_ms >= self.cue_min_interval_ms:

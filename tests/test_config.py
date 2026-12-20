@@ -174,8 +174,15 @@ def test_the_cue_pattern_defaults_are_the_firmwares_built_in_pattern():
     from pathlib import Path
 
     cfg = cue_config()
-    defaults = (cfg.cue_frequency_hz, cfg.cue_pulse_count, cfg.cue_pulse_ms, cfg.cue_gap_ms, cfg.cue_amplitude)
-    assert defaults == (200.0, 2, 25.0, 30.0, 0.2)  # the constants the firmware had before the PATTERN line
+    defaults = (
+        cfg.cue_frequency_hz,
+        cfg.cue_pulse_count,
+        cfg.cue_pulse_ms,
+        cfg.cue_gap_ms,
+        cfg.cue_amplitude,
+        cfg.cue_decay_ms,
+    )
+    assert defaults == (200.0, 2, 25.0, 30.0, 0.2, 0.0)  # the constants the firmware had before the PATTERN line
     sketch = Path(FIRMWARE).read_text()
     built_in = re.search(r"DEFAULT_PATTERN = \{([^}]*)\}", sketch).group(1)
     assert tuple(float(value.strip().rstrip("f")) for value in built_in.split(",")) == defaults
@@ -198,6 +205,7 @@ def test_the_cue_pattern_limits_match_the_firmware():
     assert config.CUE_PULSE_MS_RANGE == (2 * constant("RAMP_MS"), constant("MAX_PULSE_MS"))
     assert config.CUE_GAP_MS_RANGE == (0.0, constant("MAX_GAP_MS"))
     assert config.CUE_PATTERN_MAX_MS == constant("MAX_PATTERN_MS")
+    assert config.CUE_DECAY_MS_RANGE == (constant("MIN_DECAY_MS"), constant("MAX_DECAY_MS"))
     assert config.CUE_AMPLITUDE_MAX == constant("AMPLITUDE_MAX") == 0.2
 
 
@@ -247,3 +255,28 @@ def test_the_cue_pattern_must_end_before_the_next_can_start():
     with pytest.raises(ValueError, match="lasts 100 ms"):
         cue_config(cue_pulse_ms=35.0)  # 2 x 35 + 30 = 100 ms: not shorter
     cue_config(cue_pulse_count=3, cue_min_interval_ms=150.0)
+
+
+
+def test_the_two_cue_shapes_are_valid_and_the_first_is_the_design_files():
+    from dataclasses import replace
+
+    from experiment.config import CUE_SHAPES
+
+    assert list(CUE_SHAPES) == ["pulses", "click"]
+    for values in CUE_SHAPES.values():
+        replace(cue_config(), **values)  # passes validation, incl. shorter than cue_min_interval_ms
+    cfg = cue_config()
+    assert {key: getattr(cfg, key) for key in CUE_SHAPES["pulses"]} == CUE_SHAPES["pulses"]
+    # The other ESP32 sketch: 150 Hz, 40 ms, 13 ms decay, 5000 of 32767 (0.15).
+    assert CUE_SHAPES["click"]["cue_decay_ms"] == 13.0
+    assert round(5000 / 32767, 2) == CUE_SHAPES["click"]["cue_amplitude"]
+
+
+def test_cue_decay_ms_is_zero_or_in_range():
+    import pytest
+    from dataclasses import replace
+
+    for bad in (-1.0, 0.5, 101.0):
+        with pytest.raises(ValueError, match="cue_decay_ms"):
+            replace(cue_config(), cue_decay_ms=bad)

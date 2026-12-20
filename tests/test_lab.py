@@ -89,3 +89,34 @@ def test_summary_and_command():
     assert "100 mm" in lab.design_summary(cfg)
     cmd = lab.session_command(cfg, SESSION_CONFIG, windowed=True)
     assert cmd[1:3] == ["-m", "experiment.main"] and cmd[-1] == "--windowed" and "P03" in cmd
+
+
+def test_the_cue_shape_is_the_design_files_unless_the_click_is_picked():
+    from experiment.config import CUE_SHAPES
+    from experiment.start import cue_shape_name
+
+    assert cue_shape_name(_cfg("cue")) == "pulses"
+    click = session_config(SESSION_CONFIG, "P03", "hybrid", "right", None, "click")
+    assert {key: getattr(click, key) for key in CUE_SHAPES["click"]} == CUE_SHAPES["click"]
+    assert cue_shape_name(click) == "click" and click.cue_hybrid
+    assert cue_shape_name(_cfg("cue", cue_amplitude=0.1)) == "custom"
+    assert "Titreşim: sönümlü tık, PATTERN 150 1 40 0 0.15 13" in lab.design_summary(click)
+    assert "Titreşim: çift darbe, PATTERN 200 2 25 30 0.2" in lab.design_summary(_cfg("cue"))
+    assert "Titreşim" not in lab.design_summary(_cfg("ea"))
+
+
+def test_past_sessions_show_which_cue_shape_was_used(tmp_path):
+    from experiment.config import CUE_SHAPES, config_to_dict
+
+    for stamp, condition, shape in (("20261221_100000", "ea", None), ("20261221_110000", "cue", "click")):
+        cfg = session_config(SESSION_CONFIG, "P03", condition, "right", None, shape)
+        sid = f"P03_{stamp}"
+        (tmp_path / f"{sid}_config.json").write_text(json.dumps(config_to_dict(cfg)))
+        (tmp_path / f"{sid}_trials.csv").write_text(f"session_id,is_practice,correct\n{sid},0,1\n")
+    old = config_to_dict(_cfg("cue"))
+    del old["cue_decay_ms"]  # a snapshot from before the click
+    (tmp_path / "P03_20261221_120000_config.json").write_text(json.dumps(old))
+    sessions = lab.past_sessions("P03", tmp_path)
+    assert [s.cue_shape for s in sessions] == ["", "click", "pulses"]
+    assert CUE_SHAPES  # both shapes known
+    assert "sönümlü tık" in lab.check_history("P03", "cue", sessions[:2]).detail
