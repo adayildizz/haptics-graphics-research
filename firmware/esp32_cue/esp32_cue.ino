@@ -23,16 +23,18 @@ static const char *CUE_UUID = "03c34c2a-b29f-4040-b812-5778ed2507cd";  // PC -> 
 static const char *MESSAGES[] = {"ENTER_LEFT", "EXIT_LEFT", "ENTER_RIGHT", "EXIT_RIGHT"};
 static const size_t MESSAGE_COUNT = sizeof(MESSAGES) / sizeof(MESSAGES[0]);
 
-static const int MARK_PIN = 4;  // high for MARK_US from each valid message's arrival, for the oscilloscope
+static const int MARK_PIN = 5;  // high for MARK_US from each valid message's arrival, for the oscilloscope
 static const uint32_t MARK_US = 2000;
 static const uint32_t LED_MS = 100;
 static const bool LED_ACTIVE_LOW = true;  // the Super Mini's blue LED (GPIO 8) lights when its pin is low
 
 // Haptuator Mark II (TL002-09-A): 5.5 ohm, at most 3.0 V and 0.5 A, rated 90-1000 Hz. It is driven like a
 // loudspeaker, by the amplifier. A GPIO pin cannot drive it.
-static const int I2S_BCLK_PIN = 5;  // MAX98357A BCLK
-static const int I2S_LRC_PIN = 6;   // MAX98357A LRC
-static const int I2S_DIN_PIN = 7;   // MAX98357A DIN
+// The lab board's wiring (Ada, 20 Dec: the same pins as the lab's other click sketch, so the board needs no
+// rewiring). GPIO 2 is a strapping pin: it only listens (the amplifier's DIN), which leaves the boot as it is.
+static const int I2S_BCLK_PIN = 4;  // MAX98357A BCLK
+static const int I2S_LRC_PIN = 3;   // MAX98357A LRC
+static const int I2S_DIN_PIN = 2;   // MAX98357A DIN
 static constexpr uint32_t SAMPLE_RATE_HZ = 48000;
 
 // The pattern: pulseCount sine bursts of pulseMs each, gapMs apart. Two shapes:

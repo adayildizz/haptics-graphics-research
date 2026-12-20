@@ -24,7 +24,7 @@ The Arduino tools below are only used to put this program on the board; there is
 On every valid message the ESP32:
 
 - plays the pulse pattern on the Haptuator;
-- raises **GPIO 4** (`MARK_PIN`) for 2 ms, for the oscilloscope;
+- raises **GPIO 5** (`MARK_PIN`) for 2 ms, for the oscilloscope;
 - lights the blue LED (GPIO 8) for 0.1 s;
 - prints the message on the serial monitor (115200 baud), for example `EXIT_LEFT at 5123456 us via usb`.
 
@@ -47,7 +47,7 @@ is 3 mm away from its top edge, two messages are at least 100 ms apart, and a ju
 lift, not a crossing. Anything else that arrives is ignored and reported on the serial monitor.
 
 The four crossing messages have no sequence number and no reply, so the PC cannot tell whether one was lost.
-Latency is measured with the oscilloscope: GPIO 4 or the Haptuator signal against the EA signal. Only `PATTERN`
+Latency is measured with the oscilloscope: GPIO 5 or the Haptuator signal against the EA signal. Only `PATTERN`
 gets a reply (below).
 
 ## Pulse pattern
@@ -73,8 +73,8 @@ PATTERN 150 1 40 0 0.15 13
 
 The decaying click is the shape of the lab's other ESP32 sketch (150 Hz, one 40 ms click, 2 ms attack, 13 ms decay,
 5 ms fade, 5000 / 32767 = 0.15 of full scale). The launcher offers both shapes ("Titreşim deseni"); the second line
-above is its click. That sketch's other differences (any byte triggers, 45 ms cooldown, 16 kHz, other pins) are
-not taken over. Firmware from before the click answers a six-value line with `PATTERN ERROR expected 5 values`:
+above is its click. That sketch's other differences (any byte triggers, 45 ms cooldown, 16 kHz) are not taken
+over; its pins are (see *Haptuator and amplifier*). Firmware from before the click answers a six-value line with `PATTERN ERROR expected 5 values`:
 upload this sketch before trying the click.
 
 The whole pattern, `pulse_count × pulse_ms + (pulse_count − 1) × gap_ms`, may last at most 250 ms (what the
@@ -122,15 +122,16 @@ the MAX98357A.
 
 | ESP32-C3 Super Mini | MAX98357A |
 | --- | --- |
-| GPIO 5 | BCLK |
-| GPIO 6 | LRC |
-| GPIO 7 | DIN |
+| GPIO 4 | BCLK |
+| GPIO 3 | LRC |
+| GPIO 2 | DIN |
 | 5V (or the battery) | Vin |
 | GND | GND |
 | | `+` and `−` outputs → the Haptuator's two pins |
 
 Leave the amplifier's GAIN and SD pins unconnected. To use other pins, change `I2S_BCLK_PIN`, `I2S_LRC_PIN` and
-`I2S_DIN_PIN` at the top of the sketch.
+`I2S_DIN_PIN` at the top of the sketch. These are the pins of the lab's other click sketch (since 20 Dec; before,
+BCLK 5, LRC 6, DIN 7 and the mark on GPIO 4), so the same board runs both without rewiring.
 
 The pulse pattern is set by the PC (*Pulse pattern* above).
 
@@ -178,8 +179,10 @@ a session over USB:** a serial port can be open in one program only.
 - **No port appears, or the upload cannot connect:** hold the **BOOT** button while plugging the USB cable in,
   release it, and upload again. Then press **RST** (or plug the cable in again) to start the program. The board
   has no separate USB-serial chip, so no driver is needed.
-- **Pins:** GPIO 4 (marked SCK on the board) is the oscilloscope mark, and GPIO 5, 6 and 7 go to the amplifier.
-  Avoid GPIO 2, 8 and 9: they decide how the chip starts, GPIO 8 drives the LED and GPIO 9 is the BOOT button.
+- **Pins:** GPIO 4, 3 and 2 go to the amplifier (BCLK, LRC, DIN), and GPIO 5 is the oscilloscope mark. GPIO 2,
+  8 and 9 decide how the chip starts: GPIO 2 is only the amplifier's DIN input here, which does not pull it,
+  so the board still starts normally; if it ever does not, unplug DIN while uploading. GPIO 8 drives the LED and
+  GPIO 9 is the BOOT button.
 
 The Arduino IDE works as well: install **esp32 by Espressif Systems** from its Boards Manager, open
 `esp32_cue.ino`, choose the board **Nologo ESP32C3 Super Mini** and its port, upload, and open the Serial Monitor

@@ -138,7 +138,7 @@ python -m experiment.cue_link
 It finds the ESP32 on USB and sends ten messages, half a second apart. The
 Haptuator should pulse once for each. It reports how many were written and how
 long the PC took to hand each one over. That is the PC side only: the delay to
-the pulse itself is measured with the oscilloscope, on the ESP32's GPIO 4 or the
+the pulse itself is measured with the oscilloscope, on the ESP32's GPIO 5 or the
 Haptuator signal against the EA signal.
 
 - `--port COM5` names the port, if it is not found by itself.
