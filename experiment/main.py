@@ -591,7 +591,7 @@ def run() -> int:
     )
     cue_link = None
     cue_status = ""
-    if cfg.cue_enabled:
+    if cfg.uses_esp32:  # the top-edge cue, the guidance, or both: one link to the ESP32
         from .cue_link import CueLink, CuePattern, describe, transport_for
 
         where = describe(cfg.cue_connection, cfg.cue_port, cfg.cue_device_name)

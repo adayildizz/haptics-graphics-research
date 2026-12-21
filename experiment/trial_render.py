@@ -98,7 +98,7 @@ class TrialRenderer:
                 dead_zone_mm=cfg.guidance_dead_zone_mm,
                 min_interval_s=cfg.guidance_min_interval_ms / 1000.0,
             )
-            if cfg.cue_enabled and cfg.guidance_enabled
+            if cfg.guidance_enabled
             else None
         )
         self.pulls = 0  # guidance pulls fired in this trial

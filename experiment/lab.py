@@ -43,6 +43,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CONDITION_LABELS = {
     "ea": "Sadece EA",
     "cue": "EA + titreşim (üst kenar darbesi)",
+    "guide": "EA + yönlendirme (üst kenar darbesi yok)",
     "hybrid": "Hibrit (titreşim + rastgele yarısında yönlendirme)",
 }
 # The cue's two shapes (config.CUE_SHAPES; Ada, 20 Dec: both tried in the lab). The first is the default.
@@ -52,6 +53,7 @@ CUE_SHAPE_LABELS = {
 }
 CUE_SHAPE_SHORT = {"pulses": "çift darbe", "click": "sönümlü tık", "custom": "özel (gelişmiş ayarlar)"}
 NOISE_LABELS = {"white": "beyaz", "brown": "kahverengi (brown)"}
+WITH_CUE = ("cue", "hybrid")  # the conditions with the top-edge cue, where its shape matters
 HAND_LABELS = {"right": "Sağ el", "left": "Sol el"}
 PARTICIPANT_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -114,8 +116,13 @@ def past_sessions(participant: str, data_dir: Path = data_logger.DATA_DIR) -> li
             continue
         session_id = f"{participant}_{match.group(1)}"
         hybrid = snapshot.get("cue_hybrid") or snapshot.get("guidance_hybrid")
-        condition = "hybrid" if hybrid else ("cue" if snapshot.get("cue_enabled") else "ea")
-        shape = _snapshot_cue_shape(snapshot) if condition != "ea" else ""
+        if hybrid:
+            condition = "hybrid"
+        elif snapshot.get("cue_enabled"):
+            condition = "cue"
+        else:
+            condition = "guide" if snapshot.get("guidance_enabled") else "ea"
+        shape = _snapshot_cue_shape(snapshot) if condition in WITH_CUE else ""
         found.append(PastSession(session_id, condition, _main_trials(data_dir / f"{session_id}_trials.csv"), shape))
     return found
 
@@ -176,8 +183,8 @@ def check_force_card(cfg: ExperimentConfig) -> Check:
 
 
 def check_cue(cfg: ExperimentConfig, ports=None) -> Check:
-    """Whether the ESP32 is on USB (only for the cue condition). ``ports`` is pyserial's list, for tests."""
-    if not cfg.cue_enabled:
+    """Whether the ESP32 is on USB (cue, guidance or both). ``ports`` is pyserial's list, for tests."""
+    if not cfg.uses_esp32:
         return Check("Titreşim (ESP32)", OK, "Bu koşulda kullanılmıyor.")
     if cfg.cue_connection != "usb":
         return Check("Titreşim (ESP32)", WARN, f"Bluetooth ({cfg.cue_device_name}): başlangıç ekranında bağlanır.")
@@ -202,7 +209,7 @@ def check_cue(cfg: ExperimentConfig, ports=None) -> Check:
 
 def check_history(participant: str, condition: str, sessions: list[PastSession]) -> Check:
     """Earlier sessions; the order is fixed (Ada, 14 Dec): EA only first, then EA plus the cue."""
-    if not any(s.condition == "ea" for s in sessions) and condition == "cue":
+    if not any(s.condition == "ea" for s in sessions) and condition != "ea":
         return Check(
             "Koşul sırası", WARN, f"{participant} için önce Sadece EA oturumu yapılır; bu kodla EA kaydı yok."
         )
@@ -349,8 +356,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     level_set = parse_args(argv).levels
     root = tk.Tk()
     root.title("Deney Başlatıcı" + (f" — seviye seti: {level_set}" if level_set else ""))
-    root.geometry("660x960")
-    root.minsize(580, 940)
+    root.geometry("660x990")
+    root.minsize(580, 970)
 
     base = ("TkDefaultFont", 13)
     big = ("TkDefaultFont", 20, "bold")
@@ -398,7 +405,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
             side="left", padx=(0, 24)
         )
 
-    tk.Label(frame, text="4. Titreşim deseni (sadece titreşimli koşullarda)", font=base).pack(anchor="w", pady=(12, 0))
+    tk.Label(frame, text="4. Titreşim deseni (üst kenar darbeli koşullarda)", font=base).pack(anchor="w", pady=(12, 0))
     shape_row = ttk.Frame(frame)
     shape_row.pack(anchor="w", padx=12)
     shape_buttons = []
@@ -462,7 +469,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
             return None, [], "Koşulu seç."
         if not hand_var.get():
             return None, [], "Keşif elini seç."
-        with_cue = condition_var.get() != "ea"
+        with_cue = condition_var.get() in WITH_CUE
         cfg = session_config(
             SESSION_CONFIG,
             participant_var.get().strip(),
@@ -476,7 +483,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
 
     def refresh(*_args) -> None:
         for button in shape_buttons:
-            button.configure(state="disabled" if condition_var.get() == "ea" else "normal")
+            button.configure(state="normal" if condition_var.get() in WITH_CUE else "disabled")
         for child in checks_frame.winfo_children():
             child.destroy()
         try:

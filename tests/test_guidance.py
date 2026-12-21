@@ -86,11 +86,16 @@ def test_guidance_settings_are_checked():
         True,
     )
     assert hybrid.guidance_threshold_mm == 10.0 and hybrid.guidance_dead_zone_mm == 5.0
+    guide = session_config(SESSION_CONFIG, "P01", "guide", "right")
+    assert (guide.cue_enabled, guide.guidance_enabled, guide.guidance_hybrid, guide.uses_esp32) == (
+        False,
+        True,
+        False,
+        True,
+    )
     for condition in ("ea", "cue"):
         cfg = session_config(SESSION_CONFIG, "P01", condition, "right")
         assert not cfg.guidance_enabled and not cfg.guidance_hybrid
-    with pytest.raises(ValueError, match="guidance_enabled needs cue_enabled"):
-        replace(hybrid, cue_enabled=False)
     with pytest.raises(ValueError, match="cannot both be on"):
         replace(hybrid, cue_hybrid=True)
     with pytest.raises(ValueError, match="guidance_hybrid needs"):
@@ -132,3 +137,74 @@ def test_a_pull_is_cut_short_when_the_finger_is_back_near_a_bar():
 def test_the_firmware_knows_guide_stop():
     sketch = Path("firmware/esp32_cue/esp32_cue.ino").read_text()
     assert '"GUIDE_STOP"' in sketch and "GUIDE_STOP_INDEX = 6" in sketch
+
+
+def test_the_guide_condition_is_told_apart_everywhere(tmp_path):
+    import json
+
+    from experiment import lab
+    from experiment.config import config_to_dict
+    from experiment.constant_stimuli import build_trial_sequence
+    from experiment.start import CONDITIONS, SESSION_CONFIG, condition_of, session_config
+
+    assert list(CONDITIONS) == ["ea", "cue", "guide", "hybrid"]
+    assert list(lab.CONDITION_LABELS) == ["ea", "cue", "guide", "hybrid"]
+    for condition in CONDITIONS:
+        cfg = session_config(SESSION_CONFIG, "P01", condition, "right")
+        assert condition_of(cfg) == condition
+    guide = session_config(SESSION_CONFIG, "P01", "guide", "right")
+    assert all(t.guidance_on is None and t.cue_on is None for t in build_trial_sequence(guide, 3))  # every trial
+    assert "Yönlendirme her denemede" in lab.design_summary(guide) and "Titreşim:" not in lab.design_summary(guide)
+    assert lab.check_cue(guide, ports=[]).state == lab.FAIL  # the guidance needs the ESP32 too
+    sid = "P01_20261221_100000"
+    (tmp_path / f"{sid}_config.json").write_text(json.dumps(config_to_dict(guide)))
+    (tmp_path / f"{sid}_trials.csv").write_text(f"session_id,is_practice,correct\n{sid},0,1\n")
+    (past,) = lab.past_sessions("P01", tmp_path)
+    assert (past.condition, past.cue_shape) == ("guide", "")
+    assert lab.check_history("P01", "guide", []).name == "Koşul sırası"  # EA first, as for the cue
+
+
+def test_without_the_cue_the_renderer_still_guides():
+    from types import SimpleNamespace as NS
+
+    from experiment import trial_render as tr
+    from experiment.start import SESSION_CONFIG, session_config
+
+    class Signal:
+        error, spin_s = None, 0.001
+
+        def submit(self, plan):
+            pass
+
+        def drain(self):
+            return []
+
+        def stop_trial(self, reason):
+            return []
+
+    class Link:
+        def __init__(self):
+            self.sent = []
+
+        def send(self, message, now_s):
+            self.sent.append(message)
+
+        def drain(self):
+            return []
+
+        def flush(self, timeout_s):
+            return True
+
+    link = Link()
+    tr.use_cue_link(link)
+    try:
+        cfg = session_config(SESSION_CONFIG, "P01", "guide", "right")
+        layout = NS(left_is_comparison=True, comparison_height_mm=110.0, reference_height_mm=100.0)
+        renderer = tr.TrialRenderer(cfg, NS(active_width_mm=194.0, active_height_mm=145.0), layout, Signal(), 0.0, None)
+        for i in range(40):  # from far left, across the left bar's top edge and back down: no top-edge pulse
+            x = 30.0 + i
+            renderer.frame(i * 0.0125, (int(x), 20), x, 20.0 + i, True)
+        renderer.finish("test", 0.5)
+    finally:
+        tr.use_cue_link(None)
+    assert link.sent and all(m.startswith("GUIDE_") for m in link.sent)

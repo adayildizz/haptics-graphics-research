@@ -198,6 +198,11 @@ class ExperimentConfig:
     guidance_min_interval_ms: float = 1200.0  # between two pulls (the other sketch's cooldown)
     guidance_flip: bool = False  # swap left and right, if the pull is felt the wrong way round on the wrist
 
+    @property
+    def uses_esp32(self) -> bool:
+        """Whether the session talks to the ESP32: for the top-edge cue, the guidance, or both (one link)."""
+        return self.cue_enabled or self.guidance_enabled
+
     # Hardware
     carrier_freq_hz: float = 125.0
     voltage_peak: float = 4.0
@@ -271,8 +276,6 @@ class ExperimentConfig:
             )
         if self.cue_connection not in ("usb", "bluetooth"):
             raise ValueError("cue_connection must be 'usb' or 'bluetooth'")
-        if self.guidance_enabled and not self.cue_enabled:
-            raise ValueError("guidance_enabled needs cue_enabled: true (the pull goes over the same ESP32 link)")
         if self.guidance_hybrid and not self.guidance_enabled:
             raise ValueError("guidance_hybrid needs guidance_enabled: true (guidance is on in half of the trials)")
         if self.guidance_hybrid and self.cue_hybrid:
@@ -281,9 +284,9 @@ class ExperimentConfig:
             raise ValueError("guidance_threshold_mm and guidance_min_interval_ms must be > 0, guidance_dead_zone_mm >= 0")
         if self.cue_hybrid and not self.cue_enabled:
             raise ValueError("cue_hybrid needs cue_enabled: true (the cue is on in half of the trials)")
-        if self.cue_enabled and self.cue_connection == "usb" and not self.cue_port.strip():
+        if self.uses_esp32 and self.cue_connection == "usb" and not self.cue_port.strip():
             raise ValueError("cue_port must not be empty for a USB cue: a port name such as COM5, or 'auto'")
-        if self.cue_enabled and self.cue_connection == "bluetooth" and not self.cue_device_name.strip():
+        if self.uses_esp32 and self.cue_connection == "bluetooth" and not self.cue_device_name.strip():
             raise ValueError("cue_device_name must not be empty for a Bluetooth cue")
         if self.cue_rearm_mm < 0 or self.cue_corner_mm < 0:
             raise ValueError("cue_rearm_mm and cue_corner_mm must be >= 0")

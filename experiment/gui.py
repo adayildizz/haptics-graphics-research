@@ -200,7 +200,7 @@ FIELD_HELP: dict[str, str] = {
     "seviyede ve her referans tarafında yarı yarıya dengelenir; her denemenin durumu CSV'de cue_on sütununa yazılır.",
     "guidance_enabled": "Parmak iki çubuğun sütunlarından yanlara doğru eşikten fazla uzaklaşınca bileklikteki "
     "haptuatör en yakın çubuğa doğru asimetrik bir 'çekiş' çalar (ESP32'ye GUIDE_LEFT / GUIDE_RIGHT; 50 Hz, 240 ms). "
-    "Yön sadece parmağın konumuna bağlıdır, hangi çubuğun uzun olduğuna değil. Darbe açık olmalı (aynı bağlantı).",
+    "Yön sadece parmağın konumuna bağlıdır, hangi çubuğun uzun olduğuna değil. Kenar darbesi olmadan da açılabilir (koşul: EA + yönlendirme); ikisi aynı ESP32 bağlantısını kullanır.",
     "guidance_hybrid": "Hibrit koşul: kenar darbesi her denemede, yönlendirme denemelerin rastgele yarısında. Her "
     "seviyede ve her referans tarafında yarı yarıya dengelenir; her denemenin durumu CSV'de guidance_on sütununda.",
     "guidance_threshold_mm": "En yakın çubuğun sütunundan yana doğru bu kadar uzaklaşınca çekiş başlar (10 mm).",
