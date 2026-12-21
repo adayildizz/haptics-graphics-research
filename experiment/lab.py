@@ -64,9 +64,17 @@ WITH_CUE = ("cue", "hybrid")  # the conditions with the top-edge cue, where its 
 WITH_GUIDANCE = ("guide", "hybrid")  # the conditions with the guidance pull, where its waveform matters
 
 
+# Ada, 21 Dec: we are piloting now, so the tunable waveform mode is open for any participant code. Set this back to
+# False when the pilot ends: the mode is then open only to PILOT/TEST codes or a level set. Either way, choosing a
+# tunable waveform makes the session a pilot (start.session_config: pilot_session, saved under data/pilot/).
+PILOT_OPEN_FOR_ALL = True
+
+
 def guide_bar_open(participant: str, condition: str, level_set: str | None) -> bool:
-    """The waveform bar is for pilots only (Ada, 21 Dec): a guidance condition, and a PILOT/TEST code or a level set."""
-    return condition in WITH_GUIDANCE and (data_logger.is_pilot_code(participant) or level_set is not None)
+    """The waveform bar is for pilots only (Ada, 21 Dec): a guidance condition, and a PILOT/TEST code or a level set
+    (or any code while PILOT_OPEN_FOR_ALL is on)."""
+    pilot = PILOT_OPEN_FOR_ALL or data_logger.is_pilot_code(participant) or level_set is not None
+    return condition in WITH_GUIDANCE and pilot
 HAND_LABELS = {"right": "Sağ el", "left": "Sol el"}
 PARTICIPANT_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -613,7 +621,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
         if condition_var.get() not in WITH_GUIDANCE:
             preset_hint.configure(text="Yönlendirmeli koşullarda (EA + yönlendirme, Hibrit).")
         elif not pilot_open:
-            preset_hint.configure(text="Gerçek oturum: ayarlamasız. Ayarlamalı mod için kod PILOT… ya da TEST… ile başlasın.")
+            preset_hint.configure(text="Gerçek oturum: ayarlamasız. Ayarlamalı mod için kod PILOT… ya da TEST… ile başlasın (ya da lab.py: PILOT_OPEN_FOR_ALL = True).")
         elif not open_bar:
             preset_hint.configure(text="Arkadaşının kodu olduğu gibi (240 ms kesintisiz çekiş).")
         else:

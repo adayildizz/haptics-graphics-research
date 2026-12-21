@@ -24,8 +24,10 @@ def test_only_the_main_keyboards_digits_choose_a_waveform():
     assert guide_preset_for_key(pygame.K_LEFT, pygame) is None
 
 
-def test_the_bar_is_open_for_pilots_with_guidance_only():
+def test_the_bar_is_open_for_pilots_with_guidance_only(monkeypatch):
     assert lab.guide_bar_open("PILOT1", "hybrid", None) and lab.guide_bar_open("P03", "guide", "dar")
+    assert lab.guide_bar_open("P03", "hybrid", None) == lab.PILOT_OPEN_FOR_ALL  # open to any code while piloting
+    monkeypatch.setattr(lab, "PILOT_OPEN_FOR_ALL", False)
     assert not lab.guide_bar_open("P03", "hybrid", None)  # a real session keeps the design file's waveform
     assert not lab.guide_bar_open("PILOT1", "cue", None)  # no guidance in this condition
 
