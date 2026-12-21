@@ -194,7 +194,7 @@ def check_cue(cfg: ExperimentConfig, ports=None) -> Check:
         return Check("Titreşim (ESP32)", WARN, f"Bluetooth ({cfg.cue_device_name}): başlangıç ekranında bağlanır.")
     if cfg.cue_port != "auto":
         return Check("Titreşim (ESP32)", OK, f"Port {cfg.cue_port} (elle verilmiş).")
-    from .cue_link import find_esp32_port
+    from .cue_link import ESPRESSIF_USB_VID, USB_SERIAL_CHIPS, usb_candidates
 
     if ports is None:
         try:
@@ -202,13 +202,24 @@ def check_cue(cfg: ExperimentConfig, ports=None) -> Check:
         except Exception:
             return Check("Titreşim (ESP32)", FAIL, "pyserial kurulu değil: python -m pip install pyserial")
         ports = list_ports.comports()
-    try:
-        port = find_esp32_port(ports)
-    except ConnectionError:
+    # The launcher re-runs its checks on every click, so this only reads the port list; opening ports to ask the
+    # firmware (cue_link.probe_port) happens once, when the session connects.
+    candidates = usb_candidates(ports)
+    if not candidates:
         return Check(
-            "Titreşim (ESP32)", FAIL, "ESP32 USB'de bulunamadı. Kablo takılı mı, veri kablosu mu, seri monitör kapalı mı?"
+            "Titreşim (ESP32)", FAIL, "USB'de hiç seri cihaz yok. Kart takılı mı, kablo veri kablosu mu (şarj kablosu değil)?"
         )
-    return Check("Titreşim (ESP32)", OK, f"{port} üzerinde bulundu.")
+    first = candidates[0]
+    if first.vid == ESPRESSIF_USB_VID:
+        return Check("Titreşim (ESP32)", OK, f"{first.device} üzerinde bulundu.")
+    if first.vid in USB_SERIAL_CHIPS:
+        return Check(
+            "Titreşim (ESP32)", OK, f"{first.device} ({USB_SERIAL_CHIPS[first.vid]} çipli kart); başlarken doğrulanır."
+        )
+    names = ", ".join(port.device for port in candidates)
+    return Check(
+        "Titreşim (ESP32)", WARN, f"ESP32 kimliği görünmüyor; başlarken şu portlar denenecek: {names}."
+    )
 
 
 def check_history(participant: str, condition: str, sessions: list[PastSession]) -> Check:

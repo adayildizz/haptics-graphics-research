@@ -64,6 +64,12 @@ def test_cue_check_only_matters_in_the_cue_condition():
     esp32 = SimpleNamespace(device="COM7", vid=lab_vid())
     check = lab.check_cue(_cfg("cue"), ports=[esp32])
     assert check.state == lab.OK and "COM7" in check.detail
+    ch340 = SimpleNamespace(device="COM5", vid=0x1A86)
+    check = lab.check_cue(_cfg("cue"), ports=[SimpleNamespace(device="COM1", vid=None), ch340])
+    assert check.state == lab.OK and "COM5" in check.detail and "CH340" in check.detail
+    check = lab.check_cue(_cfg("cue"), ports=[SimpleNamespace(device="COM4", vid=0x2341)])
+    assert check.state == lab.WARN and "COM4" in check.detail
+    assert "veri kablosu" in lab.check_cue(_cfg("cue"), ports=[SimpleNamespace(device="COM1", vid=None)]).detail
 
 
 def lab_vid():
