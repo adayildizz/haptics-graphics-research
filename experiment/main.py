@@ -43,11 +43,25 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _session_paths(cfg: ExperimentConfig, participant: str) -> tuple[str, Path, Path]:
-    data_dir = data_logger.ensure_data_dir()
+def _session_paths(
+    cfg: ExperimentConfig, participant: str, data_dir: Path | None = None
+) -> tuple[str, Path, Path]:
+    """Make the session's own folder (data/participants|pilot/<code>/<date>_<time>_<condition>/) and name its files.
+
+    The trace and force files go next to the trials CSV, so into the same folder; notes.txt is written here.
+    """
+    from .start import condition_of, session_notes
+
+    data_dir = data_logger.ensure_data_dir() if data_dir is None else data_logger.ensure_data_dir(data_dir)
     session_id = f"{participant}_{time.strftime('%Y%m%d_%H%M%S')}"
-    trial_path = data_dir / f"{session_id}_trials.csv"
-    config_snapshot_path = data_dir / f"{session_id}_config.json"
+    folder = data_logger.session_folder(data_dir, session_id, condition_of(cfg), pilot=cfg.pilot_session)
+    folder.mkdir(parents=True)
+    try:
+        (folder / data_logger.NOTES_FILENAME).write_text(session_notes(cfg, session_id), encoding="utf-8")
+    except Exception as exc:  # the notes are a convenience; never stop a session for them
+        print(f"WARNING: could not write {data_logger.NOTES_FILENAME}: {exc}")
+    trial_path = folder / f"{session_id}_trials.csv"
+    config_snapshot_path = folder / f"{session_id}_config.json"
     return session_id, trial_path, config_snapshot_path
 
 

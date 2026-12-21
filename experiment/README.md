@@ -489,7 +489,8 @@ experiment/
 ├── display.py           # Pygame UI and screen layout
 ├── data_logger.py       # CSV/JSON logging
 ├── configs/             # Example YAML configs (default.yaml)
-└── data/                # Output directory
+├── organize_data.py     # Moves older, flat session files into the grouped data folder
+└── data/                # Output: participants/<code>/<date>_<time>_<condition>/, pilot/<code>/...
 
 analysis/
 ├── fit_psychometric.py  # Psychometric-function fitting (psignifit preferred, scipy MLE fallback),
@@ -564,15 +565,41 @@ python -m experiment.main --config experiment/configs/default.yaml --dry-run    
 Fit a saved session:
 
 ```
-python -m analysis.fit_psychometric experiment/data/P01_*_trials.csv --out fit.png
+python -m analysis.fit_psychometric experiment/data/participants/P01/*/P01_*_trials.csv --out fit.png
 ```
 
 Animate the finger path of every main-block trial from the session's trace (see
 *Movement trace* below; heat maps come from `analysis/exploration_maps`):
 
 ```
-python -m analysis.trace_movement animate experiment/data/P01_<ts>_trace.sqlite3 --out out/P01/anim
+python -m analysis.trace_movement animate experiment/data/participants/P01/<session folder>/P01_<ts>_trace.sqlite3 --out out/P01/anim
 ```
+
+### Data folder
+
+Each session gets its own folder (Ada, 21 Dec), and every file of the session goes there, named as before
+with the session id (`<code>_<YYYYMMDD>_<HHMMSS>`) first:
+
+```
+experiment/data/
+├── participants/                  # real sessions
+│   └── P03/
+│       ├── 2026-12-21_1430_ea/    # <date>_<time>_<condition>
+│       │   ├── P03_20261221_143005_trials.csv
+│       │   ├── P03_20261221_143005_config.json
+│       │   ├── P03_20261221_143005_trace.sqlite3 (+ -wal/-shm while it is open)
+│       │   ├── P03_20261221_143005_force.sqlite3
+│       │   └── notes.txt          # what was run (summary, code version) + room for the operator's notes
+│       └── 2026-12-21_1515_cue/
+└── pilot/                         # pilots, kept apart: same layout
+    └── PILOT1/...
+```
+
+A session is a pilot when its code starts with `PILOT` or `TEST`, or when the launcher used a pilot setting
+(a `--levels` set, or a noise level other than the design file's); `pilot_session` in the config snapshot
+says which. Older sessions that wrote their files flat into `data/` are moved into this layout with
+`python -m experiment.organize_data` (lists only) and then `--apply` (moves; deletes nothing). The
+launcher, the replay tab and the analysis scripts search the whole folder, so both layouts are read.
 
 ### Trial log (`<session_id>_trials.csv`)
 
@@ -606,7 +633,7 @@ contained answered trials).
 ### Movement trace
 
 With `record_main_trace: true`, each constant-stimuli session also creates
-`experiment/data/<session_id>_trace.sqlite3`. It records every attempt of
+`<session_id>_trace.sqlite3` in its session folder (see *Data folder*). It records every attempt of
 every **practice and main-block** trial, including attempts that end in timeout
 or abort; practice attempts are tagged `is_practice = 1` with their
 `practice_round`, main-block attempts have `is_practice = 0`. Cursor samples (screen px and surface mm, speed,

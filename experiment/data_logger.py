@@ -4,10 +4,48 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
+# Sessions are grouped (Ada, 21 Dec): data/participants/<code>/<date>_<time>_<condition>/ for real sessions and
+# data/pilot/<code>/... for pilots, so the two never mix. The files keep their full names, session id first.
+PARTICIPANTS_DIRNAME = "participants"
+PILOT_DIRNAME = "pilot"
+PILOT_PREFIXES = ("PILOT", "TEST")  # participant codes that are always pilots
+SESSION_ID = re.compile(r"(?P<participant>.+)_(?P<date>\d{8})_(?P<time>\d{6})")
+NOTES_FILENAME = "notes.txt"
+
+
+def is_pilot_code(participant: str) -> bool:
+    return participant.strip().upper().startswith(PILOT_PREFIXES)
+
+
+def session_folder(data_dir: Path, session_id: str, condition: str, pilot: bool = False) -> Path:
+    """Where a session's files go: <data>/participants|pilot/<code>/<YYYY-MM-DD>_<HHMM>_<condition>/.
+
+    A second session of the same code, minute and condition gets "_2", "_3", ...; the folder is not created here.
+    """
+    match = SESSION_ID.fullmatch(session_id)
+    if match is None:
+        raise ValueError(f"not a session id: {session_id!r} (expected CODE_YYYYMMDD_HHMMSS)")
+    participant, date, hhmmss = match["participant"], match["date"], match["time"]
+    group = PILOT_DIRNAME if pilot or is_pilot_code(participant) else PARTICIPANTS_DIRNAME
+    name = f"{date[:4]}-{date[4:6]}-{date[6:]}_{hhmmss[:4]}_{condition}"
+    folder = data_dir / group / participant / name
+    n = 2
+    while folder.exists():
+        folder = data_dir / group / participant / f"{name}_{n}"
+        n += 1
+    return folder
+
+
+def find_files(data_dir: Path, pattern: str) -> list[Path]:
+    """Files matching ``pattern`` anywhere under the data folder: in session folders, and flat (older sessions)."""
+    if not data_dir.is_dir():
+        return []
+    return sorted(data_dir.rglob(pattern))
 
 TRIAL_FIELDS = [
     "session_id",

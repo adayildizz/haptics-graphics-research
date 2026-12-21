@@ -355,9 +355,9 @@ def test_main_starts_and_closes_the_scheduler_and_names_the_render_mode(monkeypa
     out = capsys.readouterr().out
     assert "Render mode: position (watchdog 100 ms" in out
     assert not any(t.name == "signal-scheduler" and t.is_alive() for t in threading.enumerate())
-    (snapshot,) = tmp_path.glob("T1_*_config.json")
+    (snapshot,) = tmp_path.rglob("T1_*_config.json")
     assert json.loads(snapshot.read_text())["render_mode"] == "position"
-    (trace,) = tmp_path.glob("T1_*_trace.sqlite3")
+    (trace,) = tmp_path.rglob("T1_*_trace.sqlite3")
     connection = sqlite3.connect(trace)
     (config_json,) = connection.execute("SELECT config_json FROM sessions").fetchone()
     connection.close()

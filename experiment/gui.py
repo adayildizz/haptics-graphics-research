@@ -607,7 +607,7 @@ class LauncherApp:
             return
         out_dir = DATA_DIR / "exploration_maps"
         try:
-            trace = self._newest_since_launch(DATA_DIR.glob(f"{cfg.participant_id}_*_trace.sqlite3"))
+            trace = self._newest_since_launch(DATA_DIR.rglob(f"{cfg.participant_id}_*_trace.sqlite3"))
             if trace is None:
                 return
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -660,7 +660,7 @@ class LauncherApp:
                     self.plot_label.configure(text="Dry-run grafiği bulunamadı.", image="")
                     return
             else:
-                csv_path = self._newest_since_launch(DATA_DIR.glob(f"{cfg.participant_id}_*_trials.csv"))
+                csv_path = self._newest_since_launch(DATA_DIR.rglob(f"{cfg.participant_id}_*_trials.csv"))
                 if csv_path is None:
                     self.plot_label.configure(
                         text="Bu oturum için deneme verisi bulunamadı (erken çıkılmış olabilir).", image=""

@@ -271,7 +271,7 @@ def load_trace(path: str | Path) -> ReplaySession:
 
 def discover_trace_files(data_dir: str | Path) -> list[Path]:
     """Return trace databases newest first, with the demo last."""
-    paths = list(Path(data_dir).glob("*_trace.sqlite3"))
+    paths = list(Path(data_dir).rglob("*_trace.sqlite3"))  # session folders (participants/, pilot/) and flat
     return sorted(
         paths,
         key=lambda path: (path.name == "demo_replay_trace.sqlite3", -path.stat().st_mtime),

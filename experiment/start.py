@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -85,11 +86,11 @@ def session_config(
     if hand is not None:
         cfg = replace(cfg, dominant_hand=hand)
     if levels is not None:
-        cfg = replace(cfg, delta_max_pct=LEVEL_SETS[levels])
+        cfg = replace(cfg, delta_max_pct=LEVEL_SETS[levels], pilot_session=True)
     if cue_shape is not None:
         cfg = replace(cfg, **CUE_SHAPES[cue_shape])
-    if noise_volume is not None:
-        cfg = replace(cfg, masking_noise_volume=round(noise_volume, 2))
+    if noise_volume is not None and abs(round(noise_volume, 2) - cfg.masking_noise_volume) > 1e-9:
+        cfg = replace(cfg, masking_noise_volume=round(noise_volume, 2), pilot_session=True)
     tallest = cfg.base_height_mm * (1 + cfg.delta_max_pct)
     if tallest > HAPTIC_SURFACE_HEIGHT_MM:
         raise ValueError(f"the tallest bar would be {tallest:g} mm, taller than the {HAPTIC_SURFACE_HEIGHT_MM:g} mm glass")
@@ -117,12 +118,21 @@ def main_trial_count(cfg: ExperimentConfig) -> tuple[int, int]:
     return len(trials), sum(spec.is_catch for spec in trials)
 
 
+def condition_of_snapshot(snapshot: dict) -> str:
+    """The condition of a session from its config snapshot (as ``condition_of``, for files on disk)."""
+    if snapshot.get("cue_hybrid") or snapshot.get("guidance_hybrid"):
+        return "hybrid"
+    if snapshot.get("cue_enabled"):
+        return "cue"
+    return "guide" if snapshot.get("guidance_enabled") else "ea"
+
+
 def existing_sessions(participant: str, data_dir: Path = data_logger.DATA_DIR) -> int:
     """How many sessions of this participant the data folder already holds (one config snapshot per session)."""
     if not data_dir.is_dir():
         return 0
     pattern = re.compile(rf"{re.escape(participant)}_\d{{8}}_\d{{6}}_config\.json")
-    return sum(1 for path in data_dir.iterdir() if pattern.fullmatch(path.name))
+    return sum(1 for path in data_logger.find_files(data_dir, f"{participant}_*_config.json") if pattern.fullmatch(path.name))
 
 
 def missing_cal_file(cfg: ExperimentConfig) -> Path | None:
@@ -214,3 +224,35 @@ def run(argv: list[str] | None = None, data_dir: Path = data_logger.DATA_DIR) ->
 
 if __name__ == "__main__":
     sys.exit(run())
+
+
+def code_version() -> str:
+    """The code's git commit (with "+local changes" if the working tree differs), or "unknown"; never raises."""
+    repo = Path(__file__).resolve().parent.parent
+    try:
+        commit = subprocess.run(
+            ["git", "log", "-1", "--format=%h %cs %s"], cwd=repo, capture_output=True, text=True, timeout=5
+        ).stdout.strip()
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no"], cwd=repo, capture_output=True, text=True, timeout=5
+        ).stdout.strip()
+        branch = subprocess.run(
+            ["git", "branch", "--show-current"], cwd=repo, capture_output=True, text=True, timeout=5
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    if not commit:
+        return "unknown"
+    return f"{branch or 'detached'} @ {commit}" + (" (+local changes)" if dirty else "")
+
+
+def session_notes(cfg: ExperimentConfig, session_id: str) -> str:
+    """The text of a session folder's notes.txt: what was run, and room for the operator's own notes."""
+    condition = condition_of(cfg)
+    kind = "PILOT" if cfg.pilot_session or data_logger.is_pilot_code(cfg.participant_id) else "real session"
+    return (
+        f"Session {session_id} ({kind})\n"
+        f"Code: {code_version()}\n\n"
+        f"{summary(cfg, condition)}\n\n"
+        "Operator notes (write here after the session: anything unusual, breaks, hardware problems):\n\n"
+    )
