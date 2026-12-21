@@ -142,3 +142,44 @@ def test_the_noise_level_used_is_saved_with_the_session(tmp_path):
     from experiment.config import load_experiment_config
 
     assert load_experiment_config(path).masking_noise_volume == 0.5
+
+
+def test_advanced_changes_come_on_top_of_the_design_file_and_warn(tmp_path):
+    from experiment.config import load_experiment_config
+    from experiment.start import changed_settings, read_overrides, write_overrides
+
+    design = load_experiment_config(SESSION_CONFIG)
+    assert design.base_height_mm == 100.0 and design.blind_test_mode  # what the form must open with
+    edited = replace(design, base_height_mm=90.0, participant_id="P09", masking_noise_volume=0.5)
+    changes = changed_settings(design, edited)
+    assert changes == {"base_height_mm": 90.0}  # only what changed, never what the launcher sets itself
+
+    path = tmp_path / "overrides.yaml"
+    write_overrides(changes, path)
+    overrides = read_overrides(path)
+    cfg = session_config(SESSION_CONFIG, "P03", "ea", "right", None, None, 0.30, overrides)
+    assert cfg.base_height_mm == 90.0 and cfg.blind_test_mode and cfg.bar_width_mm == design.bar_width_mm
+    check = lab.check_advanced(overrides)
+    assert check.state == lab.WARN and "base_height_mm 100.0 → 90.0" in check.detail
+    assert lab.check_advanced({}).state == lab.OK
+
+    write_overrides({}, path)  # "Gelişmiş değişiklikleri sil", or Apply with nothing changed
+    assert not path.exists() and read_overrides(path) == {}
+
+
+def test_advanced_changes_never_override_the_launchers_own_choices(tmp_path):
+    from experiment.start import read_overrides
+
+    path = tmp_path / "overrides.yaml"
+    path.write_text("participant_id: X\ncue_enabled: true\nmasking_noise_volume: 0.9\nno_such_key: 1\nbar_width_mm: 15\n")
+    overrides = read_overrides(path)
+    assert overrides == {"bar_width_mm": 15}
+    cfg = session_config(SESSION_CONFIG, "P03", "ea", "right", None, None, 0.30, {**overrides, "cue_enabled": True})
+    assert cfg.participant_id == "P03" and not cfg.cue_enabled and cfg.masking_noise_volume == 0.30
+    assert cfg.bar_width_mm == 15
+
+
+def test_an_advanced_cue_pattern_shows_as_custom():
+    overrides = {"cue_frequency_hz": 250.0}
+    cfg = session_config(SESSION_CONFIG, "P03", "cue", "right", None, "pulses", 0.30, overrides)
+    assert cfg.cue_frequency_hz == 250.0 and "özel" in lab.design_summary(cfg)

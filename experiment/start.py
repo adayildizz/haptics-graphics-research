@@ -17,7 +17,7 @@ import argparse
 import re
 import subprocess
 import sys
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 
 import yaml
@@ -30,6 +30,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIGS_DIR = Path(__file__).resolve().parent / "configs"
 SESSION_CONFIG = CONFIGS_DIR / "session.yaml"
 RESOLVED_CONFIG = CONFIGS_DIR / ".start_session.yaml"  # git ignores it; rewritten at every start
+# The launcher's "Gelişmiş ayarlar" window (Ada, 21 Dec): it opens on the design file, and on Apply only the
+# settings changed there are kept, here, as changes on top of the design file. The launcher uses them until they
+# are cleared; the design file itself is never rewritten. Git ignores it.
+ADVANCED_OVERRIDES = CONFIGS_DIR / ".advanced_overrides.yaml"
 # condition -> the settings it changes. hybrid (Ada, 21 Dec, hybrid-guidance branch): the top-edge cue in every
 # trial, and the pull back to the bars in a random, balanced half of them. (On lab-ready, hybrid varied the cue.)
 _OFF = {"cue_enabled": False, "cue_hybrid": False, "guidance_enabled": False, "guidance_hybrid": False}
@@ -46,6 +50,10 @@ CONDITION_NAMES = {
     "guide": "EA plus guidance back to the bars, no top-edge cue",
     "hybrid": "EA, top-edge cue, guidance back to the bars in a random half",
 }
+
+
+# Set in the launcher's own window (participant, hand, condition, noise level), so the advanced settings leave them.
+LAUNCHER_KEYS = frozenset({"participant_id", "dominant_hand", "masking_noise_volume", "pilot_session", *_OFF})
 
 
 def condition_of(cfg: ExperimentConfig) -> str:
@@ -91,9 +99,12 @@ def session_config(
     levels: str | None = None,
     cue_shape: str | None = None,
     noise_volume: float | None = None,
+    overrides: dict | None = None,
 ) -> ExperimentConfig:
     """The design file with only the participant, the cue (and, if given, the hand, a pilot level set and the cue's
-    shape, config.CUE_SHAPES, and the masking noise level) changed."""
+    shape, config.CUE_SHAPES, and the masking noise level) changed. ``overrides`` are the settings changed in the
+    advanced window (read_overrides); they come after the level set and the cue shape, but never touch
+    LAUNCHER_KEYS."""
     if not participant.strip():
         raise ValueError("the participant ID must not be empty")
     cfg = replace(load_experiment_config(path), participant_id=participant, **CONDITIONS[condition])
@@ -103,12 +114,41 @@ def session_config(
         cfg = replace(cfg, delta_max_pct=LEVEL_SETS[levels], pilot_session=True)
     if cue_shape is not None:
         cfg = replace(cfg, **CUE_SHAPES[cue_shape])
+    if overrides:
+        changed = {key: value for key, value in overrides.items() if key not in LAUNCHER_KEYS}
+        if any(getattr(cfg, key) != value for key, value in changed.items()):
+            # A setting changed in the advanced window is a pilot setting too: the session goes to data/pilot/.
+            cfg = replace(cfg, **changed, pilot_session=True)
     if noise_volume is not None and abs(round(noise_volume, 2) - cfg.masking_noise_volume) > 1e-9:
         cfg = replace(cfg, masking_noise_volume=round(noise_volume, 2), pilot_session=True)
     tallest = cfg.base_height_mm * (1 + cfg.delta_max_pct)
     if tallest > HAPTIC_SURFACE_HEIGHT_MM:
         raise ValueError(f"the tallest bar would be {tallest:g} mm, taller than the {HAPTIC_SURFACE_HEIGHT_MM:g} mm glass")
     return cfg
+
+
+def changed_settings(base: ExperimentConfig, edited: ExperimentConfig, keys=None) -> dict:
+    """The settings (of ``keys``, or all) where ``edited`` differs from ``base``, with the edited values."""
+    before, after = config_to_dict(base), config_to_dict(edited)
+    keys = after.keys() if keys is None else keys
+    return {key: after[key] for key in keys if key not in LAUNCHER_KEYS and after[key] != before[key]}
+
+
+def read_overrides(path: Path = ADVANCED_OVERRIDES) -> dict:
+    """The advanced window's saved changes; {} when there are none. Unknown keys are dropped."""
+    if not path.is_file():
+        return {}
+    raw = yaml.safe_load(path.read_text()) or {}
+    known = {f.name for f in fields(ExperimentConfig)}
+    return {key: value for key, value in raw.items() if key in known and key not in LAUNCHER_KEYS}
+
+
+def write_overrides(changes: dict, path: Path = ADVANCED_OVERRIDES) -> None:
+    """Save the advanced window's changes; with none, remove the file so the launcher runs the design file."""
+    if changes:
+        path.write_text(yaml.safe_dump(dict(changes), sort_keys=False, allow_unicode=True))
+    elif path.exists():
+        path.unlink()
 
 
 def level_set_name(cfg: ExperimentConfig) -> str:

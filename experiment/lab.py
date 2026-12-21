@@ -6,8 +6,11 @@ The operator fills in the participant code, the condition (EA only, EA plus the 
 hand and, for the cue, its shape (the design file's double pulse or the decaying click, config.CUE_SHAPES). Everything else comes from the design file (``configs/session.yaml``), exactly as
 ``python -m experiment.start`` uses it, so the two conditions differ only in ``cue_enabled``. The window checks
 what it can before the start (calibration file, NI card, ESP32 on USB, earlier sessions of this participant)
-and shows each as a green or red line. The full supervisor form (``experiment.gui``) is still one click away
-under "Gelişmiş ayarlar", for rig checks and pilots, but a real session needs nothing from it.
+and shows each as a green or red line. The full supervisor form (``experiment.gui --advanced``) is still one click
+away under "Gelişmiş ayarlar", for rig checks and pilots, but a real session needs nothing from it. That window
+opens on the design file; on Apply only the settings changed there are saved (start.ADVANCED_OVERRIDES) and the
+window comes back here without starting anything. The launcher then uses them, shows them as a warning, and
+"Gelişmiş değişiklikleri sil" goes back to the design file alone.
 
 The checks and the session list are plain functions, so they are tested without a window (tests/test_lab.py).
 """
@@ -29,6 +32,7 @@ from . import constant_stimuli, data_logger
 from .config import CUE_SHAPES, ExperimentConfig, config_to_dict, load_experiment_config
 from .force_session import cal_file_path
 from .start import (
+    ADVANCED_OVERRIDES,
     LEVEL_SETS,
     RESOLVED_CONFIG,
     SESSION_CONFIG,
@@ -36,7 +40,9 @@ from .start import (
     cue_shape_name,
     level_set_name,
     main_trial_count,
+    read_overrides,
     session_config,
+    write_overrides,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -234,6 +240,17 @@ def check_noise(cfg: ExperimentConfig, design_volume: float) -> Check:
         WARN,
         f"PİLOT: {cfg.masking_noise_volume:.2f}, tasarım dosyasında {design_volume:.2f}. "
         "Gerçek oturumlarda herkes aynı seviyeyi duymalı.",
+    )
+
+
+def check_advanced(overrides: dict, path: Path = SESSION_CONFIG) -> Check:
+    """Warn when the advanced window changed settings away from the design file: fine for a pilot, not for data."""
+    if not overrides:
+        return Check("Gelişmiş ayarlar", OK, "Değişiklik yok, tasarım dosyası olduğu gibi.")
+    design = config_to_dict(load_experiment_config(path))
+    changes = ", ".join(f"{key} {design.get(key)} → {value}" for key, value in overrides.items())
+    return Check(
+        "Gelişmiş ayarlar", WARN, f"PİLOT: tasarım dosyasından farklı: {changes}. Oturum data/pilot/ altına kaydedilir."
     )
 
 
@@ -455,9 +472,35 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     ttk.Checkbutton(bottom, text="Pencereli (sadece deneme için)", variable=windowed_var).pack(side="left")
 
     def open_advanced() -> None:
-        subprocess.Popen([sys.executable, "-m", "experiment.gui"], cwd=REPO_ROOT)
+        # The window opens on the design file (plus the changes applied before) and, on Apply or close, comes back
+        # here; it never starts a session itself.
+        if state.get("advanced") is not None or state["process"] is not None:
+            return
+        try:
+            state["advanced"] = subprocess.Popen([sys.executable, "-m", "experiment.gui", "--advanced"], cwd=REPO_ROOT)
+        except OSError as exc:
+            messagebox.showerror("Açılamadı", str(exc))
+            return
+        root.withdraw()
+        threading.Thread(target=wait_advanced, daemon=True).start()
+
+    def wait_advanced() -> None:
+        state["advanced"].wait()
+        root.after(0, advanced_closed)
+
+    def advanced_closed() -> None:
+        state["advanced"] = None
+        root.deiconify()
+        root.lift()
+        refresh()
+
+    def clear_advanced() -> None:
+        write_overrides({})
+        refresh()
 
     ttk.Button(bottom, text="Gelişmiş ayarlar…", command=open_advanced).pack(side="right")
+    clear_button = ttk.Button(bottom, text="Gelişmiş değişiklikleri sil", command=clear_advanced)
+    clear_button.pack(side="right", padx=(0, 8))
 
     def current() -> tuple[ExperimentConfig | None, list[Check], str | None]:
         problem = participant_problem(participant_var.get())
@@ -468,6 +511,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
         if not hand_var.get():
             return None, [], "Keşif elini seç."
         with_cue = condition_var.get() in WITH_CUE
+        overrides = read_overrides()
         cfg = session_config(
             SESSION_CONFIG,
             participant_var.get().strip(),
@@ -476,10 +520,13 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
             level_set,
             shape_var.get() if with_cue else None,
             noise_var.get(),
+            overrides,
         )
-        return cfg, [*readiness(cfg, condition_var.get()), check_noise(cfg, design_volume)], None
+        checks = [*readiness(cfg, condition_var.get()), check_noise(cfg, design_volume), check_advanced(overrides)]
+        return cfg, checks, None
 
     def refresh(*_args) -> None:
+        clear_button.configure(state="normal" if ADVANCED_OVERRIDES.exists() else "disabled")
         for button in shape_buttons:
             button.configure(state="normal" if condition_var.get() in WITH_CUE else "disabled")
         for child in checks_frame.winfo_children():

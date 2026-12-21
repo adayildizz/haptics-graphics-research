@@ -711,3 +711,19 @@ def test_the_esp32s_answer_to_a_click_is_understood(reply, state):
 
 def test_a_flat_pattern_is_not_confirmed_by_a_click_answer():
     assert parse_pattern_reply("PATTERN OK 200 2 25 30 0.2 5 (80 ms)", DEFAULT_PATTERN).state == PATTERN_ERROR
+
+
+def test_the_advanced_form_opens_on_the_design_file_and_hides_the_launchers_settings(tmp_path, monkeypatch):
+    from experiment import gui, start
+    from experiment.config import load_experiment_config
+
+    assert gui.DEFAULT_CONFIG_PATH == start.SESSION_CONFIG
+    design = load_experiment_config(start.SESSION_CONFIG)
+    assert gui._load_initial_config() == design
+    path = tmp_path / "overrides.yaml"
+    path.write_text("base_height_mm: 90.0\n")
+    monkeypatch.setattr(gui, "ADVANCED_OVERRIDES", path)
+    assert gui._load_initial_config(advanced=True).base_height_mm == 90.0
+    assert gui._load_initial_config().base_height_mm == design.base_height_mm
+    shown = {attr for _, rows in gui._shown_groups(True) for attr, _, _ in rows}
+    assert not shown & start.LAUNCHER_KEYS and "blind_test_mode" in shown and "base_height_mm" in shown

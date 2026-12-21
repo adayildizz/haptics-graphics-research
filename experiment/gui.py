@@ -1,8 +1,17 @@
 """Tkinter launcher for the supervisor running a session.
 
-Shows a small configuration form pre-filled with the previously used
-values (``configs/.last_used.yaml``), so repeat sessions only require
-tweaking the participant ID and pressing Apply. On Apply, the window
+Shows a small configuration form pre-filled with the design file
+(``configs/session.yaml``, the same file the lab launcher uses), so every
+field starts at the value a real session would use. "Varsayılana Sıfırla"
+goes back to that file.
+
+From the lab launcher (``--advanced``, its "Gelişmiş ayarlar" button) the
+form leaves out what the launcher sets itself (participant, hand, condition,
+noise level) and Apply starts nothing: it saves only the settings changed
+here (``start.ADVANCED_OVERRIDES``) and closes, back to the launcher, which
+uses them. Closing the window without Apply keeps nothing.
+
+Run on its own (``python -m experiment.gui``), on Apply the window
 hides itself and launches the participant-facing pygame screen
 (``experiment.main``) as a subprocess; it reappears automatically once
 that process exits, and shows the psychometric fit for that session
@@ -12,6 +21,7 @@ exploration heat maps are then generated in the background.
 
 from __future__ import annotations
 
+import argparse
 import subprocess
 import sys
 import threading
@@ -27,12 +37,22 @@ from PIL import Image, ImageTk
 
 from .config import MASKING_NOISE_TYPES, ExperimentConfig, config_to_dict, load_experiment_config
 from .replay_tab import ReplayTab
+from .start import (
+    ADVANCED_OVERRIDES,
+    LAUNCHER_KEYS,
+    SESSION_CONFIG,
+    changed_settings,
+    read_overrides,
+    write_overrides,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIGS_DIR = Path(__file__).resolve().parent / "configs"
 DATA_DIR = Path(__file__).resolve().parent / "data"
-DEFAULT_CONFIG_PATH = CONFIGS_DIR / "default.yaml"
-LAST_USED_PATH = CONFIGS_DIR / ".last_used.yaml"
+# The form starts from the design file (Ada, 21 Dec): before, it started from .last_used.yaml (a September
+# config: 10 mm bars, blind test mode off) or default.yaml, so values nobody had touched were not the session's.
+DEFAULT_CONFIG_PATH = SESSION_CONFIG
+LAST_USED_PATH = CONFIGS_DIR / ".last_used.yaml"  # only the config the standalone form's Apply runs with
 
 # (attribute, Turkish label, kind)
 # kind in {"float", "int", "optional_int", "bool", "mode", "hand", "cue_connection", "noise_type", "seconds", "str"}
@@ -294,19 +314,30 @@ FIELD_HELP: dict[str, str] = {
 }
 
 
-def _load_initial_config() -> ExperimentConfig:
-    if LAST_USED_PATH.exists():
+def _load_initial_config(advanced: bool = False) -> ExperimentConfig:
+    """The design file; from the launcher, with the changes applied there before, so they can be seen and undone."""
+    cfg = load_experiment_config(DEFAULT_CONFIG_PATH)
+    if advanced:
         try:
-            return load_experiment_config(LAST_USED_PATH)
-        except Exception:
-            pass
-    return load_experiment_config(DEFAULT_CONFIG_PATH)
+            cfg = replace(cfg, **read_overrides(ADVANCED_OVERRIDES))
+        except (OSError, ValueError, TypeError, yaml.YAMLError):
+            pass  # a broken file: start from the design file; Apply rewrites it
+    return cfg
+
+
+def _shown_groups(advanced: bool) -> list[tuple[str, list[tuple[str, str, str]]]]:
+    """FIELD_GROUPS; from the launcher without the settings the launcher sets itself (start.LAUNCHER_KEYS)."""
+    if not advanced:
+        return FIELD_GROUPS
+    groups = [(title, [row for row in rows if row[0] not in LAUNCHER_KEYS]) for title, rows in FIELD_GROUPS]
+    return [(title, rows) for title, rows in groups if rows]
 
 
 class LauncherApp:
-    def __init__(self, root: tk.Tk) -> None:
+    def __init__(self, root: tk.Tk, advanced: bool = False) -> None:
         self.root = root
-        self.root.title("Deney Kontrol Paneli")
+        self.advanced = advanced
+        self.root.title("Gelişmiş ayarlar" if advanced else "Deney Kontrol Paneli")
         self.root.geometry("760x820")
         self.root.minsize(560, 420)
 
@@ -342,7 +373,7 @@ class LauncherApp:
         self.notebook = ttk.Notebook(root)
         self.notebook.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 8))
 
-        for group_title, group_fields in FIELD_GROUPS:
+        for group_title, group_fields in _shown_groups(advanced):
             tab_content = self._build_scrollable_tab(self.notebook, group_title)
             for i, (attr, label, kind) in enumerate(group_fields):
                 self._build_field(tab_content, i, attr, label, kind)
@@ -357,7 +388,8 @@ class LauncherApp:
         self.bottom.grid(row=2, column=0, sticky="ew")
 
         run_frame = ttk.LabelFrame(self.bottom, text="Çalıştırma Seçenekleri", padding=10)
-        run_frame.pack(fill="x", pady=(0, 6))
+        if not advanced:  # from the launcher nothing runs here
+            run_frame.pack(fill="x", pady=(0, 6))
         self.windowed_var = tk.BooleanVar(value=False)
         self.dry_run_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(run_frame, text="Pencereli çalıştır (tam ekran yerine)", variable=self.windowed_var).grid(
@@ -376,7 +408,8 @@ class LauncherApp:
         )
 
         console_frame = ttk.LabelFrame(self.bottom, text="Konsol Çıktısı (son oturum)", padding=6)
-        console_frame.pack(fill="x", pady=(0, 6))
+        if not advanced:
+            console_frame.pack(fill="x", pady=(0, 6))
         self.console_text = tk.Text(
             console_frame, height=6, wrap="word", font=("TkFixedFont", 9), state="disabled"
         )
@@ -386,7 +419,8 @@ class LauncherApp:
         console_scroll.pack(side="right", fill="y")
 
         plot_frame = ttk.LabelFrame(self.bottom, text="Son Oturum: Psychometric Eğri", padding=10)
-        plot_frame.pack(fill="x", pady=(0, 6))
+        if not advanced:
+            plot_frame.pack(fill="x", pady=(0, 6))
         self.plot_label = ttk.Label(
             plot_frame, text="Henüz bir oturum çalıştırılmadı.", anchor="center", justify="center"
         )
@@ -397,8 +431,13 @@ class LauncherApp:
         ttk.Button(button_row, text="Varsayılana Sıfırla", command=self._reset_to_default).pack(side="left")
         self.apply_button = ttk.Button(button_row, text="Apply", style="Apply.TButton", command=self._on_apply)
         self.apply_button.pack(side="right")
+        if advanced:
+            self.status_var.set(
+                "Tasarım dosyasındaki (session.yaml) değerler. Apply sadece değiştirdiklerini kaydeder ve "
+                "başlatıcıya döner; deney başlamaz. Apply'sız kapatmak hiçbir şeyi değiştirmez."
+            )
 
-        self._populate(_load_initial_config())
+        self._populate(_load_initial_config(advanced))
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _build_scrollable_tab(self, notebook: ttk.Notebook, title: str) -> ttk.Frame:
@@ -525,7 +564,7 @@ class LauncherApp:
 
     def _reset_to_default(self) -> None:
         self._populate(load_experiment_config(DEFAULT_CONFIG_PATH))
-        self.status_var.set("Varsayılan config yüklendi.")
+        self.status_var.set("Tasarım dosyasındaki (session.yaml) değerler yüklendi.")
 
     def _collect_config(self) -> ExperimentConfig:
         kind_by_attr = {attr: kind for _, group in FIELD_GROUPS for attr, _, kind in group}
@@ -561,6 +600,9 @@ class LauncherApp:
         except (ValueError, TypeError) as exc:
             messagebox.showerror("Geçersiz konfigürasyon", str(exc))
             return
+        if self.advanced:
+            self._apply_for_launcher(cfg)
+            return
         if not cfg.participant_id:
             messagebox.showerror("Eksik alan", "Katılımcı ID boş olamaz.")
             return
@@ -595,6 +637,16 @@ class LauncherApp:
         self.plot_label.configure(image="", text="Oturum çalışıyor...")
         self.root.withdraw()
         threading.Thread(target=self._wait_for_process, daemon=True).start()
+
+    def _apply_for_launcher(self, cfg: ExperimentConfig) -> None:
+        """Keep only what differs from the design file, then go back to the launcher; nothing starts here."""
+        changes = changed_settings(load_experiment_config(DEFAULT_CONFIG_PATH), cfg, self.vars.keys())
+        try:
+            write_overrides(changes, ADVANCED_OVERRIDES)
+        except OSError as exc:
+            messagebox.showerror("Kaydedilemedi", str(exc))
+            return
+        self._on_close()
 
     def _on_close(self) -> None:
         self.replay_tab.close()
@@ -706,9 +758,14 @@ class LauncherApp:
         self.plot_label.configure(image=self._plot_image, text="")
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="python -m experiment.gui")
+    parser.add_argument(
+        "--advanced", action="store_true", help="From the lab launcher: Apply saves the changes and starts nothing."
+    )
+    args = parser.parse_args(argv)
     root = tk.Tk()
-    LauncherApp(root)
+    LauncherApp(root, advanced=args.advanced)
     root.mainloop()
 
 

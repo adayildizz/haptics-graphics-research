@@ -40,5 +40,6 @@ $RECYCLE.BIN/
 experiment/configs/.last_used.yaml
 # --- The resolved config experiment.start writes for its session ---
 experiment/configs/.start_session.yaml
+experiment/configs/.advanced_overrides.yaml
 # --- Generated experiment data and replay recordings ---
 experiment/data/
