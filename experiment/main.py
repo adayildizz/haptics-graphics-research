@@ -214,6 +214,8 @@ def _trial_row(
         "practice_round": practice_round,
         # 1/0: the top-edge cue was on/off in this trial; set from the session in ea/cue, per trial in hybrid.
         "cue_on": int(cfg.cue_enabled if spec.cue_on is None else spec.cue_on),
+        # 1/0: the pull back to the bars was on/off in this trial; per trial in hybrid guidance.
+        "guidance_on": int(cfg.guidance_enabled if spec.guidance_on is None else spec.guidance_on),
         "response_time_s": f"{(result.response_time_s if answered else result.elapsed_s):.4f}",
         "passes": result.passes,
     }

@@ -24,6 +24,7 @@ class TrialSpec:
     is_catch: bool = False
     is_practice: bool = False
     cue_on: bool | None = None   # hybrid sessions only: the top-edge cue in this trial; None = the session's setting
+    guidance_on: bool | None = None  # hybrid guidance only: the pull back to the bars in this trial; None = session
 
 
 def compute_levels(cfg: ExperimentConfig) -> list[float]:
@@ -83,6 +84,17 @@ def cue_assignment(
     return result
 
 
+def _hybrid(cfg: ExperimentConfig) -> bool:
+    return cfg.cue_hybrid or cfg.guidance_hybrid
+
+
+def _split(cfg: ExperimentConfig, on: bool | None) -> dict[str, bool | None]:
+    """A trial's half of a hybrid session, on the setting that varies: the cue or the guidance."""
+    if on is None:
+        return {}
+    return {"guidance_on": on} if cfg.guidance_hybrid else {"cue_on": on}
+
+
 def practice_levels(cfg: ExperimentConfig) -> list[float]:
     """The signed levels practice draws from: the easy end of the real design.
 
@@ -129,7 +141,7 @@ def build_practice_sequence(cfg: ExperimentConfig, rng: random.Random) -> list[T
         remaining[level] += 1
 
     sides_by_level = {level: _side_assignment(remaining[level], rng) for level in levels}
-    cue_by_level = cue_assignment(sides_by_level, rng) if cfg.cue_hybrid else None
+    cue_by_level = cue_assignment(sides_by_level, rng) if _hybrid(cfg) else None
     used = {level: 0 for level in levels}
 
     trials: list[TrialSpec] = []
@@ -145,7 +157,7 @@ def build_practice_sequence(cfg: ExperimentConfig, rng: random.Random) -> list[T
                     reference_side=sides_by_level[level][used[level]],
                     is_catch=False,
                     is_practice=True,
-                    cue_on=cue_by_level[level][used[level]] if cue_by_level else None,
+                    **_split(cfg, cue_by_level[level][used[level]] if cue_by_level else None),
                 )
             )
             remaining[level] -= 1
@@ -203,7 +215,7 @@ def build_trial_sequence(cfg: ExperimentConfig, seed: int) -> list[TrialSpec]:
     # Sides stay counterbalanced per level across the whole block, not per
     # sub-block: each level still gets half left and half right overall.
     sides_by_level = {level: _side_assignment(cfg.trials_per_level, rng) for level in levels}
-    cue_by_level = cue_assignment(sides_by_level, rng) if cfg.cue_hybrid else None
+    cue_by_level = cue_assignment(sides_by_level, rng) if _hybrid(cfg) else None
     used = {level: 0 for level in levels}
 
     def _spec(level: float, side: str, is_catch: bool, cue_on: bool | None = None) -> TrialSpec:
@@ -213,7 +225,7 @@ def build_trial_sequence(cfg: ExperimentConfig, seed: int) -> list[TrialSpec]:
             reference_height_mm=cfg.base_height_mm,
             reference_side=side,
             is_catch=is_catch,
-            cue_on=cue_on,
+            **_split(cfg, cue_on),
         )
 
     blocks: list[list[TrialSpec]] = []
@@ -243,7 +255,7 @@ def build_trial_sequence(cfg: ExperimentConfig, seed: int) -> list[TrialSpec]:
                 catch_levels[i % len(catch_levels)],
                 catch_sides[i],
                 is_catch=True,
-                cue_on=(i // 2) % 2 == 0 if cfg.cue_hybrid else None,  # alternates with and without per sign
+                cue_on=(i // 2) % 2 == 0 if _hybrid(cfg) else None,  # alternates with and without per sign
             ),
         )
 

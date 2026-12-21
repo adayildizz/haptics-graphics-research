@@ -38,6 +38,15 @@ def message_for(bar: str, direction: str) -> str:
     return f"{verb}_{bar.upper()}"
 
 
+def guide_message(direction: str, flip: bool = False) -> str:
+    """The text for a guidance pull: GUIDE_LEFT or GUIDE_RIGHT (swapped with ``flip``, config.guidance_flip)."""
+    if direction not in ("left", "right"):
+        raise ValueError(f"direction must be 'left' or 'right', got {direction!r}")
+    if flip:
+        direction = "right" if direction == "left" else "left"
+    return f"GUIDE_{direction.upper()}"
+
+
 @dataclass(frozen=True)
 class CuePattern:
     """The pulse pattern the ESP32 plays for each cue; checked against the firmware's limits (config.CUE_*)."""

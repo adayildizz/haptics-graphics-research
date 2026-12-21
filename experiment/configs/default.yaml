@@ -49,6 +49,12 @@ cue_pulse_ms: 25.0               # each pulse, 10-100 ms
 cue_gap_ms: 30.0                 # between two pulses, 0-100 ms; the whole pattern must be shorter than cue_min_interval_ms
 cue_amplitude: 0.20              # fraction of the amplifier's full scale; at most 0.2 until the oscilloscope check
 cue_decay_ms: 0.0               # 0: flat bursts; >0: decaying click (the launcher's "Sönümlü tık": 150 Hz, 1 x 40 ms, 0.15, 13)
+guidance_enabled: false          # the finger strays sideways from the bars -> pull towards the nearest bar
+guidance_hybrid: false
+guidance_threshold_mm: 10.0      # sideways from the nearest bar's column
+guidance_dead_zone_mm: 5.0       # no pull this close to the middle of the gap
+guidance_min_interval_ms: 1200.0
+guidance_flip: false             # swap left/right if the pull is felt the wrong way
 
 carrier_freq_hz: 125.0
 voltage_peak: 4.0

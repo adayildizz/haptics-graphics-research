@@ -353,3 +353,66 @@ class TopEdgeCue:
                 bar = min(near, key=lambda b: max(b.x0 - x_mm, 0.0, x_mm - b.x1))
                 found.append((fraction, bar, entering, x_mm))
         return sorted(found, key=lambda crossing: crossing[0])
+
+
+@dataclass(frozen=True)
+class Pull:
+    """One guidance pull: the finger strayed sideways from the bars and is pulled towards the nearest one."""
+
+    t_s: float
+    toward: str  # the bar it pulls towards: "left" | "right"
+    direction: str  # the way it pulls: "left" | "right"
+    x_mm: float
+    distance_mm: float  # sideways from the nearest bar's column
+
+
+class Guidance:
+    """When to pull the finger back towards the bars (Ada, 21 Dec: guidance back to the bars).
+
+    Only the sideways position counts: a finger above or inside a bar's column is at the bars. Further than
+    ``threshold_mm`` from the nearest column, a pull towards that column fires. Within ``dead_zone_mm`` of the middle
+    of the gap between the bars the nearest bar flips, so no pull fires there. Pulls are ``min_interval_s`` apart
+    and only while the finger is down. The direction depends on the finger's position alone, never on the heights.
+    """
+
+    def __init__(
+        self,
+        bars: Sequence[Rect],
+        *,
+        threshold_mm: float = 10.0,
+        dead_zone_mm: float = 5.0,
+        min_interval_s: float = 1.2,
+    ) -> None:
+        if threshold_mm <= 0.0 or min_interval_s <= 0.0:
+            raise ValueError("threshold_mm and min_interval_s must be positive")
+        self.bars = tuple(sorted(bars, key=lambda bar: bar.x0))
+        self.threshold_mm = threshold_mm
+        self.dead_zone_mm = dead_zone_mm
+        self.min_interval_s = min_interval_s
+        self._last_pull_s = -math.inf
+        left, right = self.bars[0], self.bars[-1]
+        self._gap_middle = (left.x1 + right.x0) / 2.0
+
+    def nearest(self, x_mm: float) -> tuple[Rect, float]:
+        """The bar whose column is nearest sideways, and how far that column is (0 inside it)."""
+
+        def distance(bar: Rect) -> float:
+            return max(bar.x0 - x_mm, 0.0, x_mm - bar.x1)
+
+        bar = min(self.bars, key=distance)
+        return bar, distance(bar)
+
+    def step(self, sample: Sample, down: bool = True) -> Pull | None:
+        """The pull to fire at this sample, if any; ``down`` is whether the finger is on the glass."""
+        if not down or sample.t_s - self._last_pull_s < self.min_interval_s:
+            return None
+        bar, distance = self.nearest(sample.x_mm)
+        if distance <= self.threshold_mm:
+            return None
+        left, right = self.bars[0], self.bars[-1]
+        between = left.x1 < sample.x_mm < right.x0
+        if between and abs(sample.x_mm - self._gap_middle) <= self.dead_zone_mm:
+            return None
+        self._last_pull_s = sample.t_s
+        direction = "right" if sample.x_mm < bar.x0 else "left"
+        return Pull(sample.t_s, bar.name, direction, sample.x_mm, distance)

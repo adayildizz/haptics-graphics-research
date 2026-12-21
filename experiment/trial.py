@@ -155,6 +155,8 @@ def _run_trial(
     """
     if spec.cue_on is not None:  # hybrid session: this trial's own cue setting
         cfg = replace(cfg, cue_enabled=spec.cue_on, cue_hybrid=False)
+    if spec.guidance_on is not None:  # hybrid guidance: this trial's own guidance setting
+        cfg = replace(cfg, guidance_enabled=spec.guidance_on, guidance_hybrid=False)
     comparison_side = "right" if spec.reference_side == "left" else "left"
     left_is_comparison = comparison_side == "left"
     layout = display.make_trial_layout(
@@ -174,6 +176,10 @@ def _run_trial(
         trace_attempt.set_trial_start(trial_start)
         if spec.cue_on is not None:
             trace_attempt.add_event(t_us=0, event_type="cue_condition", payload={"cue_on": spec.cue_on})
+        if spec.guidance_on is not None:
+            trace_attempt.add_event(
+                t_us=0, event_type="guidance_condition", payload={"guidance_on": spec.guidance_on}
+            )
     last_pos = pygame.mouse.get_pos()
     # The touch frame reports a finger on the glass as the left mouse button held down.
     contact = bool(pygame.mouse.get_pressed()[0])

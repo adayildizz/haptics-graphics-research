@@ -43,7 +43,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CONDITION_LABELS = {
     "ea": "Sadece EA",
     "cue": "EA + titreşim (üst kenar darbesi)",
-    "hybrid": "Hibrit (rastgele yarısında titreşim)",
+    "hybrid": "Hibrit (titreşim + rastgele yarısında yönlendirme)",
 }
 # The cue's two shapes (config.CUE_SHAPES; Ada, 20 Dec: both tried in the lab). The first is the default.
 CUE_SHAPE_LABELS = {
@@ -113,7 +113,8 @@ def past_sessions(participant: str, data_dir: Path = data_logger.DATA_DIR) -> li
         except (OSError, ValueError):
             continue
         session_id = f"{participant}_{match.group(1)}"
-        condition = "hybrid" if snapshot.get("cue_hybrid") else ("cue" if snapshot.get("cue_enabled") else "ea")
+        hybrid = snapshot.get("cue_hybrid") or snapshot.get("guidance_hybrid")
+        condition = "hybrid" if hybrid else ("cue" if snapshot.get("cue_enabled") else "ea")
         shape = _snapshot_cue_shape(snapshot) if condition != "ea" else ""
         found.append(PastSession(session_id, condition, _main_trials(data_dir / f"{session_id}_trials.csv"), shape))
     return found
@@ -280,6 +281,12 @@ def design_summary(cfg: ExperimentConfig) -> str:
     )
     if cfg.cue_enabled:
         text += f"\nTitreşim: {CUE_SHAPE_SHORT[cue_shape_name(cfg)]}, {cue_pattern_text(cfg)}"
+    if cfg.guidance_enabled:
+        half = "rastgele yarısında" if cfg.guidance_hybrid else "her denemede"
+        text += (
+            f"\nYönlendirme {half}: eşik {cfg.guidance_threshold_mm:g} mm, "
+            f"ortada ±{cfg.guidance_dead_zone_mm:g} mm boş, {cfg.guidance_min_interval_ms / 1000:g} sn ara"
+        )
     return text
 
 

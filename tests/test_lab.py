@@ -98,7 +98,7 @@ def test_the_cue_shape_is_the_design_files_unless_the_click_is_picked():
     assert cue_shape_name(_cfg("cue")) == "pulses"
     click = session_config(SESSION_CONFIG, "P03", "hybrid", "right", None, "click")
     assert {key: getattr(click, key) for key in CUE_SHAPES["click"]} == CUE_SHAPES["click"]
-    assert cue_shape_name(click) == "click" and click.cue_hybrid
+    assert cue_shape_name(click) == "click" and click.guidance_hybrid
     assert cue_shape_name(_cfg("cue", cue_amplitude=0.1)) == "custom"
     assert "Titreşim: sönümlü tık, PATTERN 150 1 40 0 0.15 13" in lab.design_summary(click)
     assert "Titreşim: çift darbe, PATTERN 200 2 25 30 0.2" in lab.design_summary(_cfg("cue"))

@@ -326,30 +326,48 @@ def _hybrid_cfg(**changes):
     return replace(session_config(SESSION_CONFIG, "P01", "hybrid", "right"), **changes)
 
 
-def test_hybrid_puts_the_cue_in_exactly_half_balanced_per_level_and_side():
+def _cue_hybrid_cfg():
+    """lab-ready's hybrid: the top-edge cue itself in a random half."""
+    return _hybrid_cfg(guidance_enabled=False, guidance_hybrid=False, cue_hybrid=True)
+
+
+@pytest.mark.parametrize(("make", "field", "other"), [
+    (lambda: _hybrid_cfg(), "guidance_on", "cue_on"),  # hybrid-guidance: the pull back to the bars in half
+    (lambda: _cue_hybrid_cfg(), "cue_on", "guidance_on"),
+])
+def test_hybrid_puts_its_setting_in_exactly_half_balanced_per_level_and_side(make, field, other):
     import collections
 
     from experiment.constant_stimuli import build_trial_sequence
 
-    cfg = _hybrid_cfg()
+    cfg = make()
     for seed in range(300):
         trials = build_trial_sequence(cfg, seed)
-        assert len(trials) == 60 and sum(t.cue_on for t in trials) == 30
-        per_level = collections.Counter(t.level_pct for t in trials if t.cue_on)
+        on = [t for t in trials if getattr(t, field)]
+        assert len(trials) == 60 and len(on) == 30
+        assert all(getattr(t, other) is None for t in trials)  # only one thing varies per trial
+        per_level = collections.Counter(t.level_pct for t in on)
         assert set(per_level.values()) == {5}  # 5 of each level's 10
-        per_side = collections.Counter(t.reference_side for t in trials if t.cue_on)
+        per_side = collections.Counter(t.reference_side for t in on)
         assert per_side == {"left": 15, "right": 15}
-        per_level_side = collections.Counter((t.level_pct, t.reference_side) for t in trials if t.cue_on)
+        per_level_side = collections.Counter((t.level_pct, t.reference_side) for t in on)
         assert set(per_level_side.values()) <= {2, 3}  # 5 per level x side cannot split evenly: 3/2 or 2/3
 
 
-def test_hybrid_practice_is_half_with_the_cue_too():
+def test_hybrid_guidance_keeps_the_cue_on_in_every_trial():
+    cfg = _hybrid_cfg()
+    assert cfg.cue_enabled and not cfg.cue_hybrid and cfg.guidance_enabled and cfg.guidance_hybrid
+
+
+def test_hybrid_practice_is_half_with_guidance_too():
     import random
 
     from experiment.constant_stimuli import build_practice_sequence
 
     trials = build_practice_sequence(_hybrid_cfg(), random.Random(4))
-    assert len(trials) == 16 and sum(t.cue_on for t in trials) == 8
+    assert len(trials) == 16 and sum(bool(t.guidance_on) for t in trials) == 8
+    trials = build_practice_sequence(_cue_hybrid_cfg(), random.Random(4))
+    assert len(trials) == 16 and sum(bool(t.cue_on) for t in trials) == 8
 
 
 def test_ea_and_cue_sessions_leave_cue_on_unset_and_keep_their_order():
@@ -358,5 +376,5 @@ def test_ea_and_cue_sessions_leave_cue_on_unset_and_keep_their_order():
 
     ea = build_trial_sequence(session_config(SESSION_CONFIG, "P01", "ea"), 7)
     cue = build_trial_sequence(session_config(SESSION_CONFIG, "P01", "cue"), 7)
-    assert all(t.cue_on is None for t in ea + cue)
+    assert all(t.cue_on is None and t.guidance_on is None for t in ea + cue)
     assert [(t.level_pct, t.reference_side) for t in ea] == [(t.level_pct, t.reference_side) for t in cue]

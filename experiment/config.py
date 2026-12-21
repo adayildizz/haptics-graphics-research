@@ -186,6 +186,18 @@ class ExperimentConfig:
     cue_amplitude: float = 0.20  # fraction of the amplifier's full scale, at most CUE_AMPLITUDE_MAX
     cue_decay_ms: float = 0.0  # 0: flat bursts; above 0: decaying click (CUE_SHAPES["click"]); needs new firmware
 
+    # Guidance back to the bars (Ada, 21 Dec; the lab's other "hybrid" sketch): when the finger is more than
+    # guidance_threshold_mm to the side of both bars, the Haptuator on the wristband plays an asymmetric "pull"
+    # towards the nearest bar (GUIDE_LEFT / GUIDE_RIGHT to the ESP32). Same link as the top-edge cue.
+    guidance_enabled: bool = False
+    # Hybrid guidance: with guidance_enabled, guidance is on in a random half of the trials, balanced per level and
+    # reference side like cue_hybrid (the top-edge cue stays on in every trial); each trial's guidance_on is logged.
+    guidance_hybrid: bool = False
+    guidance_threshold_mm: float = 10.0  # sideways distance from the nearest bar's column before a pull
+    guidance_dead_zone_mm: float = 5.0  # no pull this close to the middle of the gap, where "nearest" flips
+    guidance_min_interval_ms: float = 1200.0  # between two pulls (the other sketch's cooldown)
+    guidance_flip: bool = False  # swap left and right, if the pull is felt the wrong way round on the wrist
+
     # Hardware
     carrier_freq_hz: float = 125.0
     voltage_peak: float = 4.0
@@ -259,6 +271,14 @@ class ExperimentConfig:
             )
         if self.cue_connection not in ("usb", "bluetooth"):
             raise ValueError("cue_connection must be 'usb' or 'bluetooth'")
+        if self.guidance_enabled and not self.cue_enabled:
+            raise ValueError("guidance_enabled needs cue_enabled: true (the pull goes over the same ESP32 link)")
+        if self.guidance_hybrid and not self.guidance_enabled:
+            raise ValueError("guidance_hybrid needs guidance_enabled: true (guidance is on in half of the trials)")
+        if self.guidance_hybrid and self.cue_hybrid:
+            raise ValueError("cue_hybrid and guidance_hybrid cannot both be on: one thing varies per trial")
+        if self.guidance_threshold_mm <= 0 or self.guidance_dead_zone_mm < 0 or self.guidance_min_interval_ms <= 0:
+            raise ValueError("guidance_threshold_mm and guidance_min_interval_ms must be > 0, guidance_dead_zone_mm >= 0")
         if self.cue_hybrid and not self.cue_enabled:
             raise ValueError("cue_hybrid needs cue_enabled: true (the cue is on in half of the trials)")
         if self.cue_enabled and self.cue_connection == "usb" and not self.cue_port.strip():

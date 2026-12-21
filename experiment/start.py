@@ -2,7 +2,7 @@
 
     python -m experiment.start P01 ea     # first session: EA only
     python -m experiment.start P01 cue    # second session: EA plus the top-edge cue
-    python -m experiment.start P01 hybrid # the cue in a random, balanced half of the trials
+    python -m experiment.start P01 hybrid # the cue always, guidance back to the bars in a random, balanced half
 
 The design comes from one file (``configs/session.yaml`` by default). The command changes only two things in
 it: ``participant_id`` from PARTICIPANT and ``cue_enabled`` from CONDITION, so the two conditions cannot differ
@@ -29,13 +29,23 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIGS_DIR = Path(__file__).resolve().parent / "configs"
 SESSION_CONFIG = CONFIGS_DIR / "session.yaml"
 RESOLVED_CONFIG = CONFIGS_DIR / ".start_session.yaml"  # git ignores it; rewritten at every start
-# condition -> (cue_enabled, cue_hybrid). hybrid (Ada, 20 Dec): the cue in a random, balanced half of the trials.
-CONDITIONS = {"ea": (False, False), "cue": (True, False), "hybrid": (True, True)}
-CONDITION_NAMES = {"ea": "EA only", "cue": "EA plus top-edge cue", "hybrid": "EA, top-edge cue in a random half"}
+# condition -> the settings it changes. hybrid (Ada, 21 Dec, hybrid-guidance branch): the top-edge cue in every
+# trial, and the pull back to the bars in a random, balanced half of them. (On lab-ready, hybrid varied the cue.)
+_OFF = {"cue_enabled": False, "cue_hybrid": False, "guidance_enabled": False, "guidance_hybrid": False}
+CONDITIONS = {
+    "ea": _OFF,
+    "cue": {**_OFF, "cue_enabled": True},
+    "hybrid": {**_OFF, "cue_enabled": True, "guidance_enabled": True, "guidance_hybrid": True},
+}
+CONDITION_NAMES = {
+    "ea": "EA only",
+    "cue": "EA plus top-edge cue",
+    "hybrid": "EA, top-edge cue, guidance back to the bars in a random half",
+}
 
 
 def condition_of(cfg: ExperimentConfig) -> str:
-    return "hybrid" if cfg.cue_hybrid else ("cue" if cfg.cue_enabled else "ea")
+    return "hybrid" if (cfg.guidance_hybrid or cfg.cue_hybrid) else ("cue" if cfg.cue_enabled else "ea")
 # Pilot level sets (Ada, 20 Dec): --levels picks delta_max_pct; without it the design file's value is used.
 # With n_levels 7 each gives three magnitudes per sign. The chosen value is saved in the config snapshot.
 LEVEL_SETS = {
@@ -49,11 +59,11 @@ LEVEL_SETS = {
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m experiment.start",
-        description="Start one session: ea (EA only), cue (EA plus the top-edge cue) or hybrid (the cue in half).",
+        description="Start one session: ea (EA only), cue (EA plus the top-edge cue) or hybrid (guidance in half).",
     )
     parser.add_argument("participant", help="Participant ID, e.g. P01.")
     parser.add_argument(
-        "condition", choices=sorted(CONDITIONS), help="ea: cue off; cue: cue on; hybrid: cue on in a random half."
+        "condition", choices=sorted(CONDITIONS), help="ea: cue off; cue: cue on; hybrid: cue on, guidance back to the bars in a random half."
     )
     parser.add_argument("--config", type=Path, default=SESSION_CONFIG, help="Design file (default: %(default)s).")
     parser.add_argument(
@@ -78,10 +88,7 @@ def session_config(
     shape, config.CUE_SHAPES, and the masking noise level) changed."""
     if not participant.strip():
         raise ValueError("the participant ID must not be empty")
-    cue_enabled, cue_hybrid = CONDITIONS[condition]
-    cfg = replace(
-        load_experiment_config(path), participant_id=participant, cue_enabled=cue_enabled, cue_hybrid=cue_hybrid
-    )
+    cfg = replace(load_experiment_config(path), participant_id=participant, **CONDITIONS[condition])
     if hand is not None:
         cfg = replace(cfg, dominant_hand=hand)
     if levels is not None:
@@ -144,6 +151,9 @@ def summary(cfg: ExperimentConfig, condition: str) -> str:
     if cfg.cue_enabled:
         where = cfg.cue_port if cfg.cue_connection == "usb" else cfg.cue_device_name
         cue = f"on, {cfg.cue_connection} ({where}), shape {cue_shape_name(cfg)}"
+        if cfg.guidance_enabled:
+            half = "a random half" if cfg.guidance_hybrid else "every trial"
+            cue += f"; guidance in {half} ({cfg.guidance_threshold_mm:g} mm)"
     else:
         cue = "off"
     noise = f"{cfg.masking_noise_type}, volume {cfg.masking_noise_volume:g}" if cfg.masking_noise else "off"

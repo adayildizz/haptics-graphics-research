@@ -8,6 +8,11 @@
 // one more line, PATTERN (see handlePattern); until one arrives, the ESP32 plays DEFAULT_PATTERN. The pattern values
 // are placeholders until the lab chooses them. The wiring is in README.md.
 //
+// Guidance back to the bars (hybrid-guidance): GUIDE_LEFT and GUIDE_RIGHT play an asymmetric 50 Hz "pull" for
+// 240 ms (the lab's other hybrid sketch): a sharp 5 ms step and a slow 15 ms ramp, felt as a tug one way; the sign
+// gives the direction. Any message that arrives while a pull plays cuts it short, so a top-edge pulse is never
+// held up by one.
+//
 // Written for the ESP32-C3 Super Mini and the ESP32 Arduino core 3.x. On another board, check the pins and
 // LED_ACTIVE_LOW.
 
@@ -20,7 +25,9 @@ static const char *DEVICE_NAME = "EA-CUE";
 static const char *SERVICE_UUID = "cfdd2bb4-1857-421a-9450-e9c8a92ea3f9";
 static const char *CUE_UUID = "03c34c2a-b29f-4040-b812-5778ed2507cd";  // PC -> ESP32: one message per write
 
-static const char *MESSAGES[] = {"ENTER_LEFT", "EXIT_LEFT", "ENTER_RIGHT", "EXIT_RIGHT"};
+static const char *MESSAGES[] = {"ENTER_LEFT", "EXIT_LEFT", "ENTER_RIGHT", "EXIT_RIGHT", "GUIDE_LEFT", "GUIDE_RIGHT"};
+static const int GUIDE_LEFT_INDEX = 4;
+static const int GUIDE_RIGHT_INDEX = 5;
 static const size_t MESSAGE_COUNT = sizeof(MESSAGES) / sizeof(MESSAGES[0]);
 
 static const int MARK_PIN = 5;  // high for MARK_US from each valid message's arrival, for the oscilloscope
@@ -70,6 +77,19 @@ static constexpr uint32_t MAX_PATTERN_MS = 250;  // what the sample buffer holds
 // Fraction of the amplifier's full scale. Raise it only after measuring the voltage across the Haptuator with the
 // oscilloscope (at most 3.0 V) at this amplitude, and raise CUE_AMPLITUDE_MAX on the PC with it.
 static constexpr float AMPLITUDE_MAX = 0.2f;
+
+// The guidance pull, as in the other sketch: one 50 Hz cycle, a 5 ms step at +0.6 then a 15 ms ramp down to -1.0
+// (mean zero), repeated for GUIDE_MS; its level is set for TARGET_VRMS across the Haptuator with the MAX98357A's
+// GAIN pin floating (9 dB). GUIDE_LEFT plays it with sign -1, GUIDE_RIGHT with +1; the PC can swap them.
+static constexpr uint32_t GUIDE_CYCLE_FRAMES = SAMPLE_RATE_HZ / 50;
+static constexpr uint32_t GUIDE_STEP_FRAMES = GUIDE_CYCLE_FRAMES / 4;
+static constexpr uint32_t GUIDE_MS = 240;
+static constexpr uint32_t GUIDE_FRAMES = SAMPLE_RATE_HZ * GUIDE_MS / 1000;
+static constexpr uint32_t GUIDE_CHUNK_FRAMES = SAMPLE_RATE_HZ / 100;  // 10 ms: how often a pull checks for a message
+static constexpr float GUIDE_TARGET_VRMS = 0.20f;
+static constexpr float GUIDE_GAIN_DB = 9.0f;
+static int16_t guideWave[GUIDE_CYCLE_FRAMES];
+static int16_t guideChunk[2 * GUIDE_CHUNK_FRAMES];
 
 // Each pulse's and gap's length is rounded to whole frames, at most half a frame up each: the margin covers that.
 static constexpr size_t MAX_PATTERN_FRAMES = SAMPLE_RATE_HZ * MAX_PATTERN_MS / 1000 + 2 * MAX_PULSE_COUNT;
@@ -187,6 +207,40 @@ static size_t buildPattern(const Pattern &p) {
   return frame;
 }
 
+static void buildGuideWave() {
+  const float fullScaleVrms = powf(10.0f, (2.1f + GUIDE_GAIN_DB) / 20.0f);
+  const float waveRms = sqrtf(0.28f);  // of the step-and-ramp shape below
+  const float scale = GUIDE_TARGET_VRMS * 32768.0f / (sqrtf(2.0f) * fullScaleVrms * waveRms);
+  const uint32_t offset = GUIDE_CYCLE_FRAMES * 17 / 32;  // start near the zero crossing, as the other sketch does
+  float error = 0.0f;
+  for (uint32_t i = 0; i < GUIDE_CYCLE_FRAMES; i++) {
+    const uint32_t j = (i + offset) % GUIDE_CYCLE_FRAMES;
+    float y = 0.6f;
+    if (j >= GUIDE_STEP_FRAMES) {
+      y -= 1.6f * (j - GUIDE_STEP_FRAMES + 0.5f) / (GUIDE_CYCLE_FRAMES - GUIDE_STEP_FRAMES);
+    }
+    const float value = scale * y + error;
+    guideWave[i] = (int16_t)lroundf(value);
+    error = value - guideWave[i];
+  }
+}
+
+// One pull, in 10 ms chunks; stops as soon as another item waits, so the next cue plays at once.
+static void playGuide(int sign) {
+  for (uint32_t position = 0; position < GUIDE_FRAMES;) {
+    uint32_t n = 0;
+    for (; n < GUIDE_CHUNK_FRAMES && position < GUIDE_FRAMES; n++, position++) {
+      const int16_t sample = (int16_t)(sign * guideWave[position % GUIDE_CYCLE_FRAMES]);
+      guideChunk[2 * n] = sample;
+      guideChunk[2 * n + 1] = sample;
+    }
+    i2s.write(guideChunk, 2 * sizeof(int16_t) * n);
+    if (uxQueueMessagesWaiting(pulses) > 0) {
+      break;
+    }
+  }
+}
+
 // Plays the active pattern once per queued message, and switches patterns between two plays. Its own task, so that
 // the BLE callback never waits for the amplifier. i2s.write returns once it has copied the samples out to the I2S
 // buffers, so samples[] can be rebuilt right after it, even while the last pattern is still sounding.
@@ -198,6 +252,8 @@ static void playerTask(void *) {
     }
     if (item.message == NEW_PATTERN) {
       patternFrames = buildPattern(item.pattern);
+    } else if (item.message == GUIDE_LEFT_INDEX || item.message == GUIDE_RIGHT_INDEX) {
+      playGuide(item.message == GUIDE_LEFT_INDEX ? -1 : 1);
     } else if (patternFrames > 0) {
       i2s.write(samples, 2 * sizeof(int16_t) * patternFrames);
     }
@@ -363,6 +419,7 @@ void setup() {
 #endif
 
   patternFrames = buildPattern(DEFAULT_PATTERN);
+  buildGuideWave();
   i2s.setPins(I2S_BCLK_PIN, I2S_LRC_PIN, I2S_DIN_PIN);
   if (!i2s.begin(I2S_MODE_STD, SAMPLE_RATE_HZ, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) {
     Serial.println("I2S did not start: the Haptuator will stay still");

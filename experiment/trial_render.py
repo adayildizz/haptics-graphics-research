@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from . import render_logic as rl
 from .calibration import DisplayCalibration
 from .config import ExperimentConfig
-from .cue_link import CueRecord, message_for
+from .cue_link import CueRecord, guide_message, message_for
 from .signal_scheduler import SignalScheduler, WriteRecord
 
 if TYPE_CHECKING:
@@ -89,6 +89,19 @@ class TrialRenderer:
             if cfg.cue_enabled
             else None
         )
+        # Guidance back to the bars: a pull towards the nearest bar when the finger strays sideways (same link).
+        self._guide_flip = cfg.guidance_flip
+        self._guide = (
+            rl.Guidance(
+                self._nominal,
+                threshold_mm=cfg.guidance_threshold_mm,
+                dead_zone_mm=cfg.guidance_dead_zone_mm,
+                min_interval_s=cfg.guidance_min_interval_ms / 1000.0,
+            )
+            if cfg.cue_enabled and cfg.guidance_enabled
+            else None
+        )
+        self.pulls = 0  # guidance pulls fired in this trial
 
     def _start_afresh(self) -> None:
         """New decision state: at the start of a trial and whenever the finger comes back onto the glass."""
@@ -119,6 +132,8 @@ class TrialRenderer:
         self._signal.submit(plan)
         if self._cue is not None:
             self._step_cue(now_s, x_mm, y_mm, finger_down)
+        if self._guide is not None:
+            self._step_guide(now_s, x_mm, y_mm, finger_down)
         self._log(self._signal.drain())
         self._log_contact(now_s, contact, side)
         return FrameDecision(plan.on, side, finger_down)
@@ -145,11 +160,34 @@ class TrialRenderer:
                 )
         self._log_cues()
 
+    def _step_guide(self, now_s: float, x_mm: float, y_mm: float, finger_down: bool) -> None:
+        """Send this frame's guidance pull, if any, and log it."""
+        pull = self._guide.step(rl.Sample(now_s, x_mm, y_mm), finger_down)
+        if pull is None:
+            return
+        self.pulls += 1
+        message = guide_message(pull.direction, self._guide_flip)
+        if self._link is not None:
+            self._link.send(message, now_s)
+        if self._trace is not None:
+            self._trace.add_event(
+                t_us=self._us(now_s),
+                event_type="guidance_pull",
+                payload={
+                    "toward": pull.toward,
+                    "direction": pull.direction,
+                    "message": message,
+                    "x_mm": pull.x_mm,
+                    "distance_mm": round(pull.distance_mm, 3),
+                },
+            )
+        self._log_cues()
+
     def finish(self, reason: str, now_s: float) -> None:
         """Signal off; every write and the trial's sampling statistics are in the trace before this returns."""
         global _warned_no_touch
         self._log(self._signal.stop_trial(reason))
-        if self._cue is not None and self._link is not None:
+        if (self._cue is not None or self._guide is not None) and self._link is not None:
             self._link.flush(CUE_FLUSH_S)
             self._log_cues()
         if not CONTACT.device_reports_touch and not _warned_no_touch:
