@@ -382,6 +382,7 @@ class Guidance:
         threshold_mm: float = 10.0,
         dead_zone_mm: float = 5.0,
         min_interval_s: float = 1.2,
+        pull_s: float = 0.24,
     ) -> None:
         if threshold_mm <= 0.0 or min_interval_s <= 0.0:
             raise ValueError("threshold_mm and min_interval_s must be positive")
@@ -390,6 +391,8 @@ class Guidance:
         self.dead_zone_mm = dead_zone_mm
         self.min_interval_s = min_interval_s
         self._last_pull_s = -math.inf
+        self._stopped = True  # no pull is playing
+        self.pull_s = pull_s
         left, right = self.bars[0], self.bars[-1]
         self._gap_middle = (left.x1 + right.x0) / 2.0
 
@@ -401,6 +404,19 @@ class Guidance:
 
         bar = min(self.bars, key=distance)
         return bar, distance(bar)
+
+    def should_stop(self, sample: Sample, down: bool = True) -> bool:
+        """Whether a pull still playing should end now: the finger is back within the threshold, or lifted.
+
+        Near the bars there is no pull: one that started further out is cut short as the finger arrives (a
+        fast finger covers 20 mm and more in a 240 ms pull). Asked once per pull: True only the first time.
+        """
+        if self._stopped or sample.t_s - self._last_pull_s >= self.pull_s:
+            return False
+        if down and self.nearest(sample.x_mm)[1] > self.threshold_mm:
+            return False
+        self._stopped = True
+        return True
 
     def step(self, sample: Sample, down: bool = True) -> Pull | None:
         """The pull to fire at this sample, if any; ``down`` is whether the finger is on the glass."""
@@ -414,5 +430,6 @@ class Guidance:
         if between and abs(sample.x_mm - self._gap_middle) <= self.dead_zone_mm:
             return None
         self._last_pull_s = sample.t_s
+        self._stopped = False
         direction = "right" if sample.x_mm < bar.x0 else "left"
         return Pull(sample.t_s, bar.name, direction, sample.x_mm, distance)

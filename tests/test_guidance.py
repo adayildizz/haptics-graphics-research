@@ -71,7 +71,7 @@ def test_the_firmware_knows_the_guide_messages():
     sketch = Path("firmware/esp32_cue/esp32_cue.ino").read_text()
     messages = re.search(r"MESSAGES\[\] = \{([^}]*)\}", sketch).group(1)
     names = [m.strip().strip('"') for m in messages.split(",")]
-    assert names[4:] == ["GUIDE_LEFT", "GUIDE_RIGHT"]
+    assert names[4:] == ["GUIDE_LEFT", "GUIDE_RIGHT", "GUIDE_STOP"]
     assert "GUIDE_LEFT_INDEX = 4" in sketch and "GUIDE_RIGHT_INDEX = 5" in sketch
 
 
@@ -112,3 +112,23 @@ def test_the_csv_row_says_whether_guidance_was_on():
         assert (row["guidance_on"], row["cue_on"]) == (expected, 1)
     plain = session_config(SESSION_CONFIG, "P01", "cue", "right")
     assert main_module._trial_row("S", plain, TrialSpec(0.1, 110.0, 100.0, "left"), 1, "timeout", result)["guidance_on"] == 0
+
+
+def test_a_pull_is_cut_short_when_the_finger_is_back_near_a_bar():
+    g = guide()
+    assert g.step(rl.Sample(0.0, 30.0, 50.0)) is not None  # pull starts 27 mm out
+    assert not g.should_stop(rl.Sample(0.05, 40.0, 50.0))  # still 17 mm out
+    assert g.should_stop(rl.Sample(0.10, 50.0, 50.0))  # 7 mm: within the threshold, mid-pull
+    assert not g.should_stop(rl.Sample(0.12, 60.0, 50.0))  # once per pull
+    g = guide()
+    g.step(rl.Sample(0.0, 30.0, 50.0))
+    assert not g.should_stop(rl.Sample(0.30, 60.0, 50.0))  # the 240 ms pull is already over
+    g = guide()
+    g.step(rl.Sample(0.0, 30.0, 50.0))
+    assert g.should_stop(rl.Sample(0.05, 30.0, 50.0), down=False)  # lifted: it cannot be felt anyway
+    assert not guide().should_stop(rl.Sample(0.0, 60.0, 50.0))  # no pull playing
+
+
+def test_the_firmware_knows_guide_stop():
+    sketch = Path("firmware/esp32_cue/esp32_cue.ino").read_text()
+    assert '"GUIDE_STOP"' in sketch and "GUIDE_STOP_INDEX = 6" in sketch

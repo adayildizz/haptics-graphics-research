@@ -161,8 +161,14 @@ class TrialRenderer:
         self._log_cues()
 
     def _step_guide(self, now_s: float, x_mm: float, y_mm: float, finger_down: bool) -> None:
-        """Send this frame's guidance pull, if any, and log it."""
-        pull = self._guide.step(rl.Sample(now_s, x_mm, y_mm), finger_down)
+        """Send this frame's guidance pull, if any, or end one that is playing near the bars; log both."""
+        sample = rl.Sample(now_s, x_mm, y_mm)
+        if self._guide.should_stop(sample, finger_down):
+            if self._link is not None:
+                self._link.send("GUIDE_STOP", now_s)
+            if self._trace is not None:
+                self._trace.add_event(t_us=self._us(now_s), event_type="guidance_stop", payload={"x_mm": x_mm})
+        pull = self._guide.step(sample, finger_down)
         if pull is None:
             return
         self.pulls += 1

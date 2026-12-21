@@ -11,7 +11,7 @@
 // Guidance back to the bars (hybrid-guidance): GUIDE_LEFT and GUIDE_RIGHT play an asymmetric 50 Hz "pull" for
 // 240 ms (the lab's other hybrid sketch): a sharp 5 ms step and a slow 15 ms ramp, felt as a tug one way; the sign
 // gives the direction. Any message that arrives while a pull plays cuts it short, so a top-edge pulse is never
-// held up by one.
+// held up by one. GUIDE_STOP only does that: the PC sends it when the finger is back near a bar mid-pull.
 //
 // Written for the ESP32-C3 Super Mini and the ESP32 Arduino core 3.x. On another board, check the pins and
 // LED_ACTIVE_LOW.
@@ -25,9 +25,11 @@ static const char *DEVICE_NAME = "EA-CUE";
 static const char *SERVICE_UUID = "cfdd2bb4-1857-421a-9450-e9c8a92ea3f9";
 static const char *CUE_UUID = "03c34c2a-b29f-4040-b812-5778ed2507cd";  // PC -> ESP32: one message per write
 
-static const char *MESSAGES[] = {"ENTER_LEFT", "EXIT_LEFT", "ENTER_RIGHT", "EXIT_RIGHT", "GUIDE_LEFT", "GUIDE_RIGHT"};
+static const char *MESSAGES[] = {"ENTER_LEFT", "EXIT_LEFT", "ENTER_RIGHT", "EXIT_RIGHT", "GUIDE_LEFT", "GUIDE_RIGHT",
+                                 "GUIDE_STOP"};
 static const int GUIDE_LEFT_INDEX = 4;
 static const int GUIDE_RIGHT_INDEX = 5;
+static const int GUIDE_STOP_INDEX = 6;  // plays nothing; arriving, it ends a pull that is playing
 static const size_t MESSAGE_COUNT = sizeof(MESSAGES) / sizeof(MESSAGES[0]);
 
 static const int MARK_PIN = 5;  // high for MARK_US from each valid message's arrival, for the oscilloscope
@@ -254,6 +256,8 @@ static void playerTask(void *) {
       patternFrames = buildPattern(item.pattern);
     } else if (item.message == GUIDE_LEFT_INDEX || item.message == GUIDE_RIGHT_INDEX) {
       playGuide(item.message == GUIDE_LEFT_INDEX ? -1 : 1);
+    } else if (item.message == GUIDE_STOP_INDEX) {
+      // nothing to play: its arrival has already ended the pull
     } else if (patternFrames > 0) {
       i2s.write(samples, 2 * sizeof(int16_t) * patternFrames);
     }

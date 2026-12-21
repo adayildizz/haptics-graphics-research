@@ -42,6 +42,7 @@ message per write, where the newline may be left out.
 | no message | the finger stays on one side of the top edge, or leaves a bar through its side | nothing |
 | `PATTERN …` | sent by the PC right after it connects, before any other message | sets the pattern and answers |
 | `GUIDE_LEFT`, `GUIDE_RIGHT` | hybrid guidance: the finger strayed sideways from the bars | plays the 240 ms asymmetric pull towards that side |
+| `GUIDE_STOP` | hybrid guidance: the finger is back near a bar while a pull still plays | ends the pull |
 
 The PC sends at most one message per crossing. `TopEdgeCue` decides when: a bar is not re-armed until the finger
 is 3 mm away from its top edge, two messages are at least 100 ms apart, and a jump longer than 20 mm is taken as a
@@ -244,6 +245,8 @@ Disconnect the phone afterwards: the ESP32 takes one Bluetooth connection at a t
 a sharp 5 ms step (+0.6) and a slow 15 ms ramp (down to −1.0), mean zero, repeated for 240 ms; `GUIDE_LEFT` with
 sign −1, `GUIDE_RIGHT` with +1, as that sketch's `L` and `R`. The level is set for 0.20 V rms across the Haptuator
 with the MAX98357A's GAIN pin floating (9 dB), about 7 % of full scale. The pull is played in 10 ms pieces and
-stops as soon as another message waits, so a top-edge pulse is never held up by more than about 10 ms. The 1.2 s
+stops as soon as another message waits, so a top-edge pulse is never held up by more than about 10 ms. The
+PC also sends `GUIDE_STOP` when the finger comes back within the 10 mm threshold before the pull is over, so there
+is never a pull near the bars. The 1.2 s
 cooldown of that sketch is kept on the PC (`guidance_min_interval_ms`). 50 Hz is below the Haptuator's rated
 90–1000 Hz: the pull comes from the asymmetry, so check by hand that it is felt, and which way.
