@@ -357,8 +357,11 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     level_set = parse_args(argv).levels
     root = tk.Tk()
     root.title("Deney Başlatıcı" + (f" — seviye seti: {level_set}" if level_set else ""))
-    root.geometry("660x960")
-    root.minsize(580, 940)
+    # Fit the screen (a laptop's may be shorter than the form): START and the bottom row stay pinned at the bottom,
+    # and the form above them scrolls when it does not fit (Ada, 21 Dec).
+    height = min(960, root.winfo_screenheight() - 80)
+    root.geometry(f"660x{height}")
+    root.minsize(580, min(520, height))
 
     base = ("TkDefaultFont", 13)
     big = ("TkDefaultFont", 20, "bold")
@@ -375,8 +378,25 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     windowed_var = tk.BooleanVar(value=False)
     state: dict = {"process": None, "cfg": None}
 
-    frame = ttk.Frame(root, padding=24)
-    frame.pack(fill="both", expand=True)
+    footer = ttk.Frame(root, padding=(24, 8, 24, 16))
+    footer.pack(side="bottom", fill="x")
+    ttk.Separator(root).pack(side="bottom", fill="x")
+    canvas = tk.Canvas(root, highlightthickness=0)
+    scrollbar = ttk.Scrollbar(root, orient="vertical", command=canvas.yview)
+    canvas.configure(yscrollcommand=scrollbar.set)
+    scrollbar.pack(side="right", fill="y")
+    canvas.pack(side="left", fill="both", expand=True)
+    frame = ttk.Frame(canvas, padding=(24, 24, 24, 8))
+    frame_window = canvas.create_window((0, 0), window=frame, anchor="nw")
+    frame.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+    canvas.bind("<Configure>", lambda e: canvas.itemconfigure(frame_window, width=e.width))
+
+    def on_wheel(event) -> None:
+        if frame.winfo_height() > canvas.winfo_height():
+            delta = event.delta if abs(event.delta) < 120 else event.delta // 120  # macOS small, Windows 120 steps
+            canvas.yview_scroll(-delta, "units")
+
+    root.bind_all("<MouseWheel>", on_wheel)
 
     tk.Label(frame, text="Çubuk Yüksekliği Deneyi", font=big).pack(anchor="w")
     ttk.Label(frame, text="Adımları doldur, kontroller yeşilse Başlat'a bas.", style="Small.TLabel").pack(
@@ -446,14 +466,14 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     ttk.Label(frame, textvariable=summary_var, style="Small.TLabel", justify="left").pack(anchor="w", pady=(0, 8))
 
     start_button = tk.Button(
-        frame, text="BAŞLAT", font=big, bg="#1b7f3b", fg="white", activebackground="#14662f", height=1
+        footer, text="BAŞLAT", font=big, bg="#1b7f3b", fg="white", activebackground="#14662f", height=1
     )
-    start_button.pack(fill="x", pady=(8, 8))
+    start_button.pack(fill="x", pady=(0, 8))
 
     result_var = tk.StringVar()
-    tk.Label(frame, textvariable=result_var, font=base, wraplength=560, justify="left").pack(anchor="w")
+    tk.Label(footer, textvariable=result_var, font=base, wraplength=560, justify="left").pack(anchor="w")
 
-    bottom = ttk.Frame(frame)
+    bottom = ttk.Frame(footer)
     bottom.pack(side="bottom", fill="x")
     ttk.Checkbutton(bottom, text="Pencereli (sadece deneme için)", variable=windowed_var).pack(side="left")
 
