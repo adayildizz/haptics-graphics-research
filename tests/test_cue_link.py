@@ -444,6 +444,10 @@ def test_main_opens_the_cue_link_names_it_on_the_start_screen_and_closes_it(monk
     assert "connected over USB (auto)" in out
     assert "Pattern 2 x 25 ms, 30 ms apart, at 200 Hz, amplitude 0.2 (80 ms in all): confirmed by the ESP32" in out
     assert shown[0].endswith("\nCue: connected, pattern 2 x 25 ms at 200 Hz, 0.2 - confirmed.")
+    # no signal generator here: the start screen and the console say the session has no EA control
+    assert "EA: signal generator NOT CONNECTED" in shown[0] and "NO electroadhesion control" in out
+    (snapshot_path,) = tmp_path.rglob("T1_*_config.json")
+    assert json.loads(snapshot_path.read_text())["signal_generator_connected"] is False
     assert transport.written == [b"PATTERN 200 2 25 30 0.2\n"]  # the default settings' pattern, sent at connect
     assert transport.connects == 1 and transport.disconnected
     assert not any(t.name == "cue-link" and t.is_alive() for t in threading.enumerate())
