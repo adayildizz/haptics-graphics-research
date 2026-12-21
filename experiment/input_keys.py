@@ -36,6 +36,28 @@ def is_exit_key(key: int, pygame_module: Any) -> bool:
     return key == pygame_module.K_ESCAPE
 
 
+PAUSE_LABEL = "P"
+
+
+def is_pause_key(key: int, pygame_module: Any) -> bool:
+    """P, the operator's pause: asked for at any time, it takes effect after the trial that is running."""
+    return key == pygame_module.K_p
+
+
+class OperatorPause:
+    """Whether the operator asked for a pause (P), to be held before the next trial. One per process."""
+
+    def __init__(self) -> None:
+        self.requested = False
+
+    def toggle(self) -> None:
+        self.requested = not self.requested
+        print(f"Operator pause {'asked for: after this trial' if self.requested else 'cancelled'} (P).")
+
+
+OPERATOR_PAUSE = OperatorPause()
+
+
 def response_for_key(key: int, pygame_module: Any) -> Literal["left", "right"] | None:
     if key in (pygame_module.K_LEFT, pygame_module.K_KP4):
         return "left"

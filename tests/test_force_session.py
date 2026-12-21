@@ -157,7 +157,7 @@ def test_a_reader_that_stops_mid_session_is_noted_once_and_the_session_goes_on(
             spec.reference_side, "left", True, spec.is_catch, spec.is_practice, 1.0,
         )  # fmt: skip
 
-    monkeypatch.setattr(main_module, "wait_for_continue_or_exit", lambda _screen, _message: True)
+    monkeypatch.setattr(main_module, "announce_or_exit", lambda _screen, _message, *_a, **_k: True)
     monkeypatch.setattr(trial_module, "run_trial", run_trial)
     try:
         main_module.run_constant_stimuli(

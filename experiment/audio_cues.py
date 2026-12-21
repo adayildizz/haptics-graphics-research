@@ -65,6 +65,10 @@ TRIAL_START_CUE: tuple[_Tone, ...] = (
     _Tone(523.25, 0.050, 0.16, 0.005, 0.025),
 )
 
+# A5, ~60 ms: one short dit per second of the hands-off countdown (3, 2, 1; Ada, 21 Dec), higher and shorter than
+# the trial-start pips so the two are not confused.
+COUNTDOWN_CUE: tuple[_Tone, ...] = (_Tone(880.00, 0.060, 0.18, 0.005, 0.030),)
+
 _cache: dict[str, pygame.mixer.Sound] = {}
 _unavailable = False
 
@@ -148,6 +152,7 @@ def preload() -> None:
     _sound_for("response", RESPONSE_CUE)
     _sound_for("timeout", TIMEOUT_CUE)
     _sound_for("trial_start", TRIAL_START_CUE)
+    _sound_for("countdown", COUNTDOWN_CUE)
 
 
 def play_response_cue() -> None:
@@ -167,5 +172,12 @@ def play_timeout_cue() -> None:
 def play_trial_start_cue() -> None:
     """Two short equal pips: a new trial has started."""
     sound = _sound_for("trial_start", TRIAL_START_CUE)
+    if sound is not None:
+        sound.play()
+
+
+def play_countdown_cue() -> None:
+    """One short dit: a second of the hands-off countdown."""
+    sound = _sound_for("countdown", COUNTDOWN_CUE)
     if sound is not None:
         sound.play()

@@ -14,7 +14,7 @@ from . import audio_cues, display, masking_noise
 from .calibration import DisplayCalibration
 from .config import ExperimentConfig
 from .constant_stimuli import TrialSpec
-from .input_keys import is_exit_key, response_for_key
+from .input_keys import OPERATOR_PAUSE, is_exit_key, is_pause_key, response_for_key
 from .signal_scheduler import SignalScheduler
 from .trace_store import CursorSample
 from .trial_render import TrialRenderer
@@ -223,6 +223,9 @@ def _run_trial(
             if event.type == pygame.KEYDOWN:
                 if is_exit_key(event.key, pygame):
                     return aborted("exit_key", now)
+                if is_pause_key(event.key, pygame):
+                    OPERATOR_PAUSE.toggle()  # held before the next trial (main.pause_if_asked); this one goes on
+                    continue
                 response = response_for_key(event.key, pygame)
                 if response is not None:
                     renderer.finish("response", now)

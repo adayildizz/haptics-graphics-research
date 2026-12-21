@@ -36,7 +36,7 @@ def test_main_block_counts_answered_trials_out_of_the_scheduled_total(tmp_path):
 
     with (
         patch.object(trial_module, "run_trial", fake_run_trial),
-        patch.object(main_module, "wait_for_continue_or_exit", lambda _screen, _message: True),
+        patch.object(main_module, "announce_or_exit", lambda _screen, _message, *_a, **_k: True),
     ):
         main_module.run_constant_stimuli(None, None, None, None, cfg, "P01_s", tmp_path / "P01_s_trials.csv", seed=3)
 
@@ -66,7 +66,8 @@ def test_the_participant_hears_every_transition_and_the_block_reports_it_ran_to_
     said: list[str] = []
     with (
         patch.object(trial_module, "run_trial", _answer(cfg)),
-        patch.object(main_module, "wait_for_continue_or_exit", lambda _screen, _message: True),
+        patch.object(main_module, "announce_or_exit", lambda _screen, _message, *_a, **_k: True),
+        patch.object(main_module, "wait_for_resume", lambda _screen, _message: True),  # the operator presses P
     ):
         done = main_module.run_constant_stimuli(
             None, None, None, None, cfg, "P01_s", tmp_path / "P01_s_trials.csv", seed=3, say=said.append
@@ -82,7 +83,7 @@ def test_the_participant_hears_every_transition_and_the_block_reports_it_ran_to_
 
 def test_leaving_early_is_reported_so_the_session_can_say_it_stopped(tmp_path):
     cfg = replace(load_experiment_config(CONFIG_PATH), n_practice_trials=0, participant_id="P01")
-    with patch.object(main_module, "wait_for_continue_or_exit", lambda _screen, _message: False):
+    with patch.object(main_module, "announce_or_exit", lambda _screen, _message, *_a, **_k: False):
         done = main_module.run_constant_stimuli(
             None, None, None, None, cfg, "P01_s", tmp_path / "P01_s_trials.csv", seed=3, say=lambda _m: None
         )

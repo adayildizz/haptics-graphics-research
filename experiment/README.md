@@ -365,9 +365,12 @@ PASS and FAIL mean the same as without it.
 
 Each session runs as a single participant-facing fullscreen flow. The
 participant is blindfolded and wears headphones; the screen is for the
-operator. **Space** or **Enter** (main keyboard) advances the flow and
-**Escape** safely exits at any point (as does closing the window). Both are
-operator keys, deliberately out of reach of the participant's answering hand.
+operator. **Nothing is pressed between START and the end** (Ada, 21 Dec): every
+step is spoken to the participant and goes on by itself, the operator's screen
+counting it down. **Escape** safely exits at any point (as does closing the
+window), and **P** asks for a pause: it is taken after the trial that is running
+(“Short break.”) and held until P again (“We continue.”). Both are operator keys,
+deliberately out of reach of the participant's answering hand.
 The task is two-alternative forced choice (2AFC): two bars are rendered
 side-by-side and the participant decides which is **taller**.
 
@@ -386,9 +389,13 @@ September spec. Both are normalised to the same peak, but white noise is
 about 10 dB louder (A-weighted) and harsher at the same `masking_noise_volume`,
 so check the level with the headphones after switching.
 
-1. **Start screen.** The session opens on a "Ready to begin" prompt showing the
-   mode and the base height/width for this configuration. Press **Space** or
-   **Enter** to begin.
+1. **Start screen.** The session opens on a "Ready to begin" screen showing the
+   mode, the base height/width, and whether the signal generator and the ESP32
+   are connected. It counts down 5 s with a short beep each second, then begins.
+   With the force sensor, each block starts with the hands-off step: “Please lift
+   your hand off the screen.”, 3 s counted down with a beep each second, then
+   “Thank you. You can touch the screen again.” After each block's spoken
+   sentence there are 1.5 s of quiet before the first trial's pips.
 2. **Practice block** (skipped if `n_practice_trials == 0`). `n_practice_trials`
    easy trials drawn from the `practice_easiest_levels` largest level magnitudes
    (with the default design: ±20% and ±30%), **feedback forced on**, under the
@@ -405,7 +412,7 @@ so check the level with the headphones after switching.
    `ceil(practice_pass_fraction × n_practice_trials)` trials were answered
    correctly (default 0.75 × 16 = **12**); timed-out trials count as wrong. Below
    that, the operator sees the score, the participant hears “The practice block
-   will be repeated,” and a freshly shuffled round runs. There is no cap on rounds
+   will be repeated,” and after 2 s a freshly shuffled round runs. There is no cap on rounds
    (the operator can always end the session with Escape). Every practice row in
    the CSV and every practice attempt in the trace carries its `practice_round`.
 3. **Main block.** The full shuffled constant-stimuli sequence (levels + catch
@@ -413,7 +420,7 @@ so check the level with the headphones after switching.
    With the default `break_every_n_trials: 0` the block runs **continuously**:
    no break screens, nothing for the participant to talk about, matching the
    briefing. Set it to a positive number to pause on a break prompt every that
-   many answered trials (resumed with **Space** / **Enter**).
+   many answered trials (resumed with **P**, as the operator's pause).
 4. **End screen.** A "Session complete" message confirms data was saved.
 
 Within a single trial the participant slides a finger across the touch surface to
@@ -427,7 +434,8 @@ participant responds with either keyboard layout:
 - **Right arrow** (or **Numpad 6**, ▶) — the right bar felt taller.
 - **Escape** (main keyboard, operator only) — safely exit the experiment. Numpad
   0 and Numpad Enter do nothing, so a stray press by the answering hand cannot
-  end the session or advance a screen.
+  end the session.
+- **P** (operator only) — pause after this trial; P again continues.
 
 Every trial, **practice included**, runs under the same response limit
 (`response_timeout_s`, 30 seconds by default), with a visible countdown that turns
