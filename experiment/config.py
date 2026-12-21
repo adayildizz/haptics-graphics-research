@@ -21,6 +21,7 @@ CARRIER_FREQUENCY = 125       # Hz
 PEAK_VOLTAGE = 4.0            # Vpp, before external amplification
 MIN_VOLTAGE = 0.0             # V when the electroadhesion signal is off
 DISABLE_OUTPUT_WHEN_OFF = True
+GUIDANCE_PRESETS = 9  # firmware/esp32_cue: GUIDE_PRESETS
 OFFSET_V = 0
 WAVE_SQUARE = "SQU"
 VISA_ADDRESS = "TCPIP0::169.254.2.20::inst0::INSTR"
@@ -200,6 +201,9 @@ class ExperimentConfig:
     guidance_dead_zone_mm: float = 5.0  # no pull this close to the middle of the gap, where "nearest" flips
     guidance_min_interval_ms: float = 1200.0  # between two pulls (the other sketch's cooldown)
     guidance_flip: bool = False  # swap left and right, if the pull is felt the wrong way round on the wrist
+    # The pull's waveform, one of the lab guidance sketch's presets (firmware GUIDE_PRESET, 21 Dec): 0 the 50 Hz
+    # step-and-ramp, 1-4 75 Hz plus 0.4 of its second harmonic, 5-8 100 Hz plus 1.5 of it, at phases 0/45/90/135 deg.
+    guidance_preset: int = 1
 
     @property
     def uses_esp32(self) -> bool:
@@ -283,6 +287,8 @@ class ExperimentConfig:
             raise ValueError("guidance_hybrid needs guidance_enabled: true (guidance is on in half of the trials)")
         if self.guidance_hybrid and self.cue_hybrid:
             raise ValueError("cue_hybrid and guidance_hybrid cannot both be on: one thing varies per trial")
+        if not 0 <= self.guidance_preset < GUIDANCE_PRESETS:
+            raise ValueError(f"guidance_preset must be 0-{GUIDANCE_PRESETS - 1} (the firmware's presets)")
         if self.guidance_threshold_mm <= 0 or self.guidance_dead_zone_mm < 0 or self.guidance_min_interval_ms <= 0:
             raise ValueError("guidance_threshold_mm and guidance_min_interval_ms must be > 0, guidance_dead_zone_mm >= 0")
         if self.cue_hybrid and not self.cue_enabled:

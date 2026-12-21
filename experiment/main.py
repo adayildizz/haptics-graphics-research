@@ -693,7 +693,9 @@ def run() -> int:
         pattern = CuePattern.from_config(cfg)
         print(f"Haptuator cue: connecting to the ESP32 over {where} ...")
         cue_link = CueLink(
-            transport_for(cfg.cue_connection, cfg.cue_port, cfg.cue_device_name), pattern=pattern
+            transport_for(cfg.cue_connection, cfg.cue_port, cfg.cue_device_name),
+            pattern=pattern,
+            guide_preset=cfg.guidance_preset if cfg.guidance_enabled else None,
         ).start()
         trial_render.use_cue_link(cue_link)
         # The link keeps trying in the background; a session that starts without it runs on with EA only. It sends
@@ -705,6 +707,12 @@ def run() -> int:
             print(f"Haptuator cue: connected over {where}. Pattern {pattern.long()}: {status.explanation()}.")
             if not status.confirmed:
                 print(f"WARNING: the Haptuator cue pattern is not confirmed ({pattern.line}).")
+            if cfg.guidance_enabled:
+                preset_state = cue_link.guide_preset_status
+                cue_status += f"\nGuidance: waveform {cfg.guidance_preset} - {preset_state}."
+                print(f"Guidance waveform {cfg.guidance_preset}: {preset_state}.")
+                if preset_state != "confirmed":
+                    print("WARNING: the guidance waveform is not confirmed (firmware from before 21 Dec plays 0).")
         else:
             cue_status = f"\nCue: NOT connected! Pattern {pattern.short()} is sent when it connects."
             print(f"WARNING: Haptuator cue not connected ({cue_link.last_error or 'timed out'}); still trying.")

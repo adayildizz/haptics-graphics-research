@@ -133,6 +133,7 @@ FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
         ("guidance_dead_zone_mm", "Ortadaki ölü bölge (± mm)", "float"),
         ("guidance_min_interval_ms", "İki çekiş arası en az (ms)", "float"),
         ("guidance_flip", "Çekiş yönünü ters çevir", "bool"),
+        ("guidance_preset", "Çekiş dalga biçimi (0-8)", "int"),
     ]),
 ]
 
@@ -227,6 +228,8 @@ FIELD_HELP: dict[str, str] = {
     "guidance_dead_zone_mm": "İki çubuğun arasındaki boşluğun ortasında 'en yakın çubuk' yer değiştirir; bu kadar "
     "yakınında çekiş verilmez, yön sağa sola gidip gelmesin diye (±5 mm).",
     "guidance_min_interval_ms": "İki çekiş arasındaki en kısa süre (diğer koddaki gibi 1200 ms).",
+    "guidance_preset": "Arkadaşının yönlendirme kodundaki 9 hazır dalga: 0 = 50 Hz basamak-rampa; 1-4 = 75 Hz + 0,4 "
+    "ikinci harmonik; 5-8 = 100 Hz + 1,5 ikinci harmonik (her grupta faz 0/45/90/135°). Hepsi aynı 0,20 Vrms.",
     "guidance_flip": "Bileklikte çekiş ters yönde hissediliyorsa işaretle: GUIDE_LEFT ile GUIDE_RIGHT yer değiştirir.",
     "masking_noise_trials_only": "Açık (varsayılan): gürültü sadece katılımcı çubukları keşfederken, yani "
     "denemenin başından cevaba kadar çalar; sesli cümleler, geri bildirim ve geçişler gürültüsüz duyulur. "

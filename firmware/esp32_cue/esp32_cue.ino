@@ -8,10 +8,12 @@
 // one more line, PATTERN (see handlePattern); until one arrives, the ESP32 plays DEFAULT_PATTERN. The pattern values
 // are placeholders until the lab chooses them. The wiring is in README.md.
 //
-// Guidance back to the bars (hybrid-guidance): GUIDE_LEFT and GUIDE_RIGHT play an asymmetric 50 Hz "pull" for
-// 240 ms (the lab's other hybrid sketch): a sharp 5 ms step and a slow 15 ms ramp, felt as a tug one way; the sign
-// gives the direction. Any message that arrives while a pull plays cuts it short, so a top-edge pulse is never
-// held up by one. GUIDE_STOP only does that: the PC sends it when the finger is back near a bar mid-pull.
+// Guidance back to the bars (hybrid-guidance): GUIDE_LEFT and GUIDE_RIGHT play an asymmetric "pull" for 240 ms, felt
+// as a tug one way; the sign gives the direction. The waveform is one of nine presets from the lab's guidance sketch
+// (21 Dec version), chosen with a GUIDE_PRESET line (see handleGuidePreset): 0 is the 50 Hz step-and-ramp, 1-8 are
+// a tone plus its second harmonic (75 Hz with 0.4 of it, or 100 Hz with 1.5) at four phases. Any message that
+// arrives while a pull plays cuts it short, so a top-edge pulse is never held up by one. GUIDE_STOP only does that:
+// the PC sends it when the finger is back near a bar mid-pull.
 //
 // Written for the ESP32-C3 Super Mini and the ESP32 Arduino core 3.x. On another board, check the pins and
 // LED_ACTIVE_LOW.
@@ -80,17 +82,21 @@ static constexpr uint32_t MAX_PATTERN_MS = 250;  // what the sample buffer holds
 // oscilloscope (at most 3.0 V) at this amplitude, and raise CUE_AMPLITUDE_MAX on the PC with it.
 static constexpr float AMPLITUDE_MAX = 0.2f;
 
-// The guidance pull, as in the other sketch: one 50 Hz cycle, a 5 ms step at +0.6 then a 15 ms ramp down to -1.0
-// (mean zero), repeated for GUIDE_MS; its level is set for TARGET_VRMS across the Haptuator with the MAX98357A's
-// GAIN pin floating (9 dB). GUIDE_LEFT plays it with sign -1, GUIDE_RIGHT with +1; the PC can swap them.
-static constexpr uint32_t GUIDE_CYCLE_FRAMES = SAMPLE_RATE_HZ / 50;
+// The guidance pull, as in the lab's guidance sketch: a table of GUIDE_TABLE_FRAMES (40 ms, a whole number of
+// cycles of 50, 75 and 100 Hz) repeated for GUIDE_MS, at TARGET_VRMS across the Haptuator with the MAX98357A's GAIN
+// pin floating (9 dB). GUIDE_LEFT plays it with sign -1, GUIDE_RIGHT with +1; the PC can swap them.
+static constexpr int GUIDE_PRESETS = 9;
+static constexpr int GUIDE_DEFAULT_PRESET = 1;  // the other sketch's default too
+static constexpr uint32_t GUIDE_TABLE_FRAMES = SAMPLE_RATE_HZ / 25;
+static constexpr uint32_t GUIDE_CYCLE_FRAMES = SAMPLE_RATE_HZ / 50;  // preset 0
 static constexpr uint32_t GUIDE_STEP_FRAMES = GUIDE_CYCLE_FRAMES / 4;
 static constexpr uint32_t GUIDE_MS = 240;
 static constexpr uint32_t GUIDE_FRAMES = SAMPLE_RATE_HZ * GUIDE_MS / 1000;
 static constexpr uint32_t GUIDE_CHUNK_FRAMES = SAMPLE_RATE_HZ / 100;  // 10 ms: how often a pull checks for a message
 static constexpr float GUIDE_TARGET_VRMS = 0.20f;
 static constexpr float GUIDE_GAIN_DB = 9.0f;
-static int16_t guideWave[GUIDE_CYCLE_FRAMES];
+static int16_t guideWaves[GUIDE_PRESETS][GUIDE_TABLE_FRAMES];  // all built at start: ~35 kB
+static volatile int guidePreset = GUIDE_DEFAULT_PRESET;
 static int16_t guideChunk[2 * GUIDE_CHUNK_FRAMES];
 
 // Each pulse's and gap's length is rounded to whole frames, at most half a frame up each: the margin covers that.
@@ -209,10 +215,15 @@ static size_t buildPattern(const Pattern &p) {
   return frame;
 }
 
-static void buildGuideWave() {
+// The PCM RMS that gives GUIDE_TARGET_VRMS across the Haptuator.
+static float guidePcmRms() {
   const float fullScaleVrms = powf(10.0f, (2.1f + GUIDE_GAIN_DB) / 20.0f);
-  const float waveRms = sqrtf(0.28f);  // of the step-and-ramp shape below
-  const float scale = GUIDE_TARGET_VRMS * 32768.0f / (sqrtf(2.0f) * fullScaleVrms * waveRms);
+  return GUIDE_TARGET_VRMS * 32768.0f / (sqrtf(2.0f) * fullScaleVrms);
+}
+
+// Preset 0: one 50 Hz cycle, a 5 ms step at +0.6 then a 15 ms ramp down to -1.0 (mean zero), twice in the table.
+static void buildGuideRamp(float pcmRms) {
+  const float scale = pcmRms / sqrtf(0.28f);  // 0.28: the shape's mean square
   const uint32_t offset = GUIDE_CYCLE_FRAMES * 17 / 32;  // start near the zero crossing, as the other sketch does
   float error = 0.0f;
   for (uint32_t i = 0; i < GUIDE_CYCLE_FRAMES; i++) {
@@ -222,17 +233,55 @@ static void buildGuideWave() {
       y -= 1.6f * (j - GUIDE_STEP_FRAMES + 0.5f) / (GUIDE_CYCLE_FRAMES - GUIDE_STEP_FRAMES);
     }
     const float value = scale * y + error;
-    guideWave[i] = (int16_t)lroundf(value);
-    error = value - guideWave[i];
+    guideWaves[0][i] = guideWaves[0][i + GUIDE_CYCLE_FRAMES] = (int16_t)lroundf(value);
+    error = value - guideWaves[0][i];
+  }
+}
+
+// Presets 1-8: sin(x) + ratio * sin(2x + phase); 1-4 at 75 Hz with ratio 0.4, 5-8 at 100 Hz with ratio 1.5, phase
+// 0, 45, 90, 135 degrees. Rotated to start where two samples straddle zero, so a pull starts and ends without a click.
+static void buildGuideTones(int preset, float pcmRms) {
+  static float y[GUIDE_TABLE_FRAMES];
+  const float hz = preset <= 4 ? 75.0f : 100.0f;
+  const float ratio = preset <= 4 ? 0.40f : 1.50f;
+  const float phase = ((preset - 1) % 4) * (float)PI / 4.0f;
+  const float scale = pcmRms * sqrtf(2.0f / (1.0f + ratio * ratio));
+  for (uint32_t i = 0; i < GUIDE_TABLE_FRAMES; i++) {
+    const float x = 2.0f * (float)PI * hz * i / SAMPLE_RATE_HZ;
+    y[i] = sinf(x) + ratio * sinf(2.0f * x + phase);
+  }
+  uint32_t start = 0;
+  float best = 10.0f;
+  for (uint32_t i = 0; i < GUIDE_TABLE_FRAMES; i++) {
+    const float edge = fabsf(y[i] + y[(i + 1) % GUIDE_TABLE_FRAMES]);
+    if (edge < best) {
+      best = edge;
+      start = i + 1;
+    }
+  }
+  float error = 0.0f;
+  for (uint32_t i = 0; i < GUIDE_TABLE_FRAMES; i++) {
+    const float value = scale * y[(i + start) % GUIDE_TABLE_FRAMES] + error;
+    guideWaves[preset][i] = (int16_t)lroundf(value);
+    error = value - guideWaves[preset][i];
+  }
+}
+
+static void buildGuideWaves() {
+  const float pcmRms = guidePcmRms();
+  buildGuideRamp(pcmRms);
+  for (int preset = 1; preset < GUIDE_PRESETS; preset++) {
+    buildGuideTones(preset, pcmRms);
   }
 }
 
 // One pull, in 10 ms chunks; stops as soon as another item waits, so the next cue plays at once.
 static void playGuide(int sign) {
+  const int16_t *wave = guideWaves[guidePreset];
   for (uint32_t position = 0; position < GUIDE_FRAMES;) {
     uint32_t n = 0;
     for (; n < GUIDE_CHUNK_FRAMES && position < GUIDE_FRAMES; n++, position++) {
-      const int16_t sample = (int16_t)(sign * guideWave[position % GUIDE_CYCLE_FRAMES]);
+      const int16_t sample = (int16_t)(sign * wave[position % GUIDE_TABLE_FRAMES]);
       guideChunk[2 * n] = sample;
       guideChunk[2 * n + 1] = sample;
     }
@@ -336,6 +385,31 @@ static void handlePattern(const char *text, size_t length) {
   }
 }
 
+// "GUIDE_PRESET <0-8>": the waveform of the following guidance pulls. Answers "GUIDE_PRESET OK <n>" or
+// "GUIDE_PRESET ERROR <reason>". Takes effect from the next pull (one that is playing keeps its waveform).
+static void handleGuidePreset(const char *text, size_t length) {
+  char line[32];
+  if (length >= sizeof(line)) {
+    Serial.println("GUIDE_PRESET ERROR line too long");
+    return;
+  }
+  memcpy(line, text, length);
+  line[length] = '\0';
+  char *end = nullptr;
+  const char *value = line + 12;  // after "GUIDE_PRESET"
+  const long preset = strtol(value, &end, 10);
+  if (end == value || *end != '\0' || preset < 0 || preset >= GUIDE_PRESETS) {
+    Serial.printf("GUIDE_PRESET ERROR expected a whole number 0-%d, got \"%.10s\"\n", GUIDE_PRESETS - 1, value);
+    return;
+  }
+  guidePreset = (int)preset;
+  Serial.printf("GUIDE_PRESET OK %d\n", guidePreset);
+}
+
+static bool isGuidePresetLine(const char *text, size_t length) {
+  return length > 13 && memcmp(text, "GUIDE_PRESET ", 13) == 0;
+}
+
 static bool isPatternLine(const char *text, size_t length) {
   return length >= 7 && memcmp(text, "PATTERN", 7) == 0 && (length == 7 || text[7] == ' ');
 }
@@ -349,6 +423,10 @@ static void handleMessage(const char *text, size_t length, uint32_t receivedUs, 
   }
   if (isPatternLine(text, length)) {
     handlePattern(text, length);
+    return;
+  }
+  if (isGuidePresetLine(text, length)) {
+    handleGuidePreset(text, length);
     return;
   }
   const int index = messageIndex(text, length);
@@ -423,7 +501,7 @@ void setup() {
 #endif
 
   patternFrames = buildPattern(DEFAULT_PATTERN);
-  buildGuideWave();
+  buildGuideWaves();
   i2s.setPins(I2S_BCLK_PIN, I2S_LRC_PIN, I2S_DIN_PIN);
   if (!i2s.begin(I2S_MODE_STD, SAMPLE_RATE_HZ, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) {
     Serial.println("I2S did not start: the Haptuator will stay still");
@@ -445,8 +523,9 @@ void setup() {
   advertising->setScanResponse(true);
   BLEDevice::startAdvertising();
   const Pattern &p = DEFAULT_PATTERN;
-  Serial.printf("%s ready on USB and Bluetooth; pattern %g %d %g %g %g (%g ms), until the PC sends PATTERN\n",
-                DEVICE_NAME, p.frequencyHz, p.pulseCount, p.pulseMs, p.gapMs, p.amplitude, patternMs(p));
+  Serial.printf("%s ready on USB and Bluetooth; pattern %g %d %g %g %g (%g ms), until the PC sends PATTERN; "
+                "guidance preset %d\n",
+                DEVICE_NAME, p.frequencyHz, p.pulseCount, p.pulseMs, p.gapMs, p.amplitude, patternMs(p), guidePreset);
 }
 
 void loop() {

@@ -43,6 +43,7 @@ message per write, where the newline may be left out.
 | `PATTERN …` | sent by the PC right after it connects, before any other message | sets the pattern and answers |
 | `GUIDE_LEFT`, `GUIDE_RIGHT` | hybrid guidance: the finger strayed sideways from the bars | plays the 240 ms asymmetric pull towards that side |
 | `GUIDE_STOP` | hybrid guidance: the finger is back near a bar while a pull still plays | ends the pull |
+| `GUIDE_PRESET <0-8>` | once per connection, with guidance on (`guidance_preset`) | chooses the pull's waveform; answers `GUIDE_PRESET OK <n>` |
 
 The PC sends at most one message per crossing. `TopEdgeCue` decides when: a bar is not re-armed until the finger
 is 3 mm away from its top edge, two messages are at least 100 ms apart, and a jump longer than 20 mm is taken as a
@@ -241,9 +242,20 @@ Disconnect the phone afterwards: the ESP32 takes one Bluetooth connection at a t
 
 ## Guidance pull (hybrid-guidance)
 
-`GUIDE_LEFT` and `GUIDE_RIGHT` play the lab's other hybrid sketch's pull on the same Haptuator: one 50 Hz cycle of
-a sharp 5 ms step (+0.6) and a slow 15 ms ramp (down to −1.0), mean zero, repeated for 240 ms; `GUIDE_LEFT` with
-sign −1, `GUIDE_RIGHT` with +1, as that sketch's `L` and `R`. The level is set for 0.20 V rms across the Haptuator
+`GUIDE_LEFT` and `GUIDE_RIGHT` play the lab's guidance sketch's pull on the same Haptuator for 240 ms;
+`GUIDE_LEFT` with sign −1, `GUIDE_RIGHT` with +1, as that sketch's `L` and `R`. The waveform is one of that
+sketch's nine presets (its 21 Dec version, where a digit 0–8 chose it), chosen here by the PC with
+`GUIDE_PRESET <n>` (`guidance_preset` in the design file, 1 by default as in the sketch):
+
+| Preset | Waveform |
+| --- | --- |
+| 0 | one 50 Hz cycle of a sharp 5 ms step (+0.6) and a slow 15 ms ramp (down to −1.0), mean zero |
+| 1–4 | 75 Hz plus 0.4 × its second harmonic, at phase 0°, 45°, 90°, 135° |
+| 5–8 | 100 Hz plus 1.5 × its second harmonic, at phase 0°, 45°, 90°, 135° |
+
+All nine have the same level, and each is rotated to start near zero so a pull starts and ends without a click.
+Only one sketch runs on the ESP32 at a time, so this one carries both the top-edge cue and the guidance; the
+guidance sketch itself is not needed on the board. The level is set for 0.20 V rms across the Haptuator
 with the MAX98357A's GAIN pin floating (9 dB), about 7 % of full scale. The pull is played in 10 ms pieces and
 stops as soon as another message waits, so a top-edge pulse is never held up by more than about 10 ms. The
 PC also sends `GUIDE_STOP` when the finger comes back within the 10 mm threshold before the pull is over, so there
