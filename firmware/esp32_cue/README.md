@@ -43,7 +43,7 @@ message per write, where the newline may be left out.
 | `PATTERN …` | sent by the PC right after it connects, before any other message | sets the pattern and answers |
 | `GUIDE_LEFT`, `GUIDE_RIGHT` | hybrid guidance: the finger strayed sideways from the bars | plays the 240 ms asymmetric pull towards that side |
 | `GUIDE_STOP` | hybrid guidance: the finger is back near a bar while a pull still plays | ends the pull |
-| `GUIDE_PRESET <0-8>` | once per connection, with guidance on (`guidance_preset`) | chooses the pull's waveform; answers `GUIDE_PRESET OK <n>` |
+| `GUIDE_PRESET <0-9>` | once per connection, with guidance on (`guidance_preset`) | chooses the pull's waveform; answers `GUIDE_PRESET OK <n>` |
 
 The PC sends at most one message per crossing. `TopEdgeCue` decides when: a bar is not re-armed until the finger
 is 3 mm away from its top edge, two messages are at least 100 ms apart, and a jump longer than 20 mm is taken as a
@@ -244,10 +244,15 @@ Disconnect the phone afterwards: the ESP32 takes one Bluetooth connection at a t
 
 `GUIDE_LEFT` and `GUIDE_RIGHT` play a pull on the same Haptuator: a train of short tugs of an asymmetric wave,
 `GUIDE_LEFT` with sign −1, `GUIDE_RIGHT` with +1, as the lab guidance sketch's `L` and `R`. The pull was not felt
-clearly enough to the left or right (Ada, 21 Dec), so the nine presets vary what most likely makes the direction
-felt — level, frequency, sharpness of the asymmetry, and rhythm — and every one is a train of tugs, not one
-continuous buzz. The PC chooses one with `GUIDE_PRESET <n>` (`guidance_preset` in the design file, 1 by default;
-a pilot can change it live with the keys 0–8):
+clearly enough to the left or right (Ada, 21 Dec), so there are two modes, chosen in the launcher:
+
+- **Ayarlamasız (fixed), preset 9, the default.** The lab guidance sketch as it is: 75 Hz + 0.4 × 150 Hz, one
+  continuous 240 ms pull at 0.20 V rms. Every real session uses it.
+- **Ayarlamalı (tunable, pilot only), presets 0–8.** Nine trains of tugs that vary what most likely makes the
+  direction felt: level, frequency, sharpness of the asymmetry, and rhythm. A pilot picks one on the launcher's bar
+  and can change it live with the keys 0–8.
+
+The PC sends the choice with `GUIDE_PRESET <n>` (`guidance_preset` in the design file, 9 by default):
 
 | Preset | Wave | Level | Tugs |
 | --- | --- | --- | --- |
@@ -260,8 +265,9 @@ a pilot can change it live with the keys 0–8):
 | 6 | 40 Hz ramp | 0.40 | 2 × 150 / 80 |
 | 7 | 75 Hz + 0.4 × 150 Hz at 90° (the lab sketch's tone preset) | 0.40 | 3 × 80 / 50 |
 | 8 | 50 Hz ramp | 0.60 | 3 × 80 / 50 |
+| 9 | 75 Hz + 0.4 × 150 Hz in phase (the lab sketch as it is; fixed mode) | 0.20 | 1 × 240, continuous |
 
-Each tug is a whole number of cycles and starts on a zero crossing, so it starts and ends without a click; every
+Each tug of 0–8 is a whole number of cycles and starts on a zero crossing, so it starts and ends without a click; every
 wave has zero mean. 0.60 V rms of the ramp is about 1.1 V peak, well under the Haptuator's 3.0 V; check it once on
 the oscilloscope before using preset 8. Only one sketch runs on the ESP32 at a time, so this one carries both the
 top-edge cue and the guidance; the guidance sketch itself is not needed on the board. The pull is played in 10 ms

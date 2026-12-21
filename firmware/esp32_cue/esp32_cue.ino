@@ -87,13 +87,16 @@ static constexpr float AMPLITUDE_MAX = 0.2f;
 // across the Haptuator with the MAX98357A's GAIN pin floating (9 dB); 0.60 Vrms of the ramp is ~1.1 V peak, well
 // under the Haptuator's 3.0 V. Each tug is a whole number of cycles. experiment/config.py (GUIDANCE_PRESET_*) names
 // the same presets and their total length: change both together.
-static constexpr int GUIDE_PRESETS = 9;
-static constexpr int GUIDE_DEFAULT_PRESET = 1;
+static constexpr int GUIDE_PRESETS = 10;
+// 9 is the lab guidance sketch as it is (its default: 75 Hz + 0.4 x 150 Hz at 0 deg, 240 ms without a break, 0.20 Vrms):
+// the launcher's "fixed" mode and every real session. 0-8 are the pilot's tug trains ("tunable" mode).
+static constexpr int GUIDE_DEFAULT_PRESET = 9;
 enum GuideShape : uint8_t { RAMP, TONES };
 struct GuidePreset {
   GuideShape shape;
   float hz;        // cycles per second
-  float stepFrac;  // RAMP: the sharp step's share of the cycle (the rest ramps back); 0.25 is the lab sketch's
+  float stepFrac;  // RAMP: the sharp step's share of the cycle (the rest ramps back); 0.25 is the lab sketch's.
+                   // TONES: the second harmonic's phase in degrees
   float vrms;      // level across the Haptuator
   int tugs;        // tugs per pull
   float tugMs;     // each tug, rounded to whole cycles
@@ -107,8 +110,9 @@ static const GuidePreset GUIDE[GUIDE_PRESETS] = {
     {RAMP, 50.0f, 0.125f, 0.40f, 3, 80.0f, 50.0f},   // 4: sharper step (2.5 ms)
     {RAMP, 40.0f, 0.25f, 0.40f, 5, 50.0f, 40.0f},    // 5: quick, frequent tugs
     {RAMP, 40.0f, 0.25f, 0.40f, 2, 150.0f, 80.0f},   // 6: slow, long tugs
-    {TONES, 75.0f, 0.0f, 0.40f, 3, 80.0f, 50.0f},    // 7: 75 Hz + 0.4 x 150 Hz at 90 deg (the lab sketch's), stronger
+    {TONES, 75.0f, 90.0f, 0.40f, 3, 80.0f, 50.0f},   // 7: 75 Hz + 0.4 x 150 Hz at 90 deg (the lab sketch's), stronger
     {RAMP, 50.0f, 0.25f, 0.60f, 3, 80.0f, 50.0f},    // 8: three times the level: the ceiling
+    {TONES, 75.0f, 0.0f, 0.20f, 1, 240.0f, 0.0f},    // 9: the lab sketch as it is: one 240 ms pull, no break
 };
 static constexpr uint32_t GUIDE_MAX_CYCLE_FRAMES = SAMPLE_RATE_HZ / 30;  // the lowest frequency's cycle
 static constexpr uint32_t GUIDE_CHUNK_FRAMES = SAMPLE_RATE_HZ / 100;  // 10 ms: how often a pull checks for a message
@@ -238,7 +242,7 @@ static size_t buildPattern(const Pattern &p) {
 // without a click.
 //  RAMP: a sharp step up to h for stepFrac of the cycle, then a linear ramp from h down to -1, with
 //        h = (1 - stepFrac) / (1 + stepFrac) so the mean is zero (h = 0.6 for the lab sketch's 0.25).
-//  TONES: sin(x) + 0.4 sin(2x + 90 deg), the lab sketch's 75 Hz preset with the most asymmetric phase.
+//  TONES: sin(x) + 0.4 sin(2x + phase), the lab sketch's 75 Hz presets (phase in stepFrac, in degrees).
 static void buildGuideCycle(int preset) {
   const GuidePreset &g = GUIDE[preset];
   const uint32_t n = (uint32_t)lroundf(SAMPLE_RATE_HZ / g.hz);
@@ -252,7 +256,7 @@ static void buildGuideCycle(int preset) {
       v = i < stepFrames ? h : h - (1.0f + h) * (i - stepFrames + 0.5f) / (n - stepFrames);
     } else {
       const float x = 2.0f * (float)PI * i / n;
-      v = sinf(x) + 0.4f * sinf(2.0f * x + (float)PI / 2.0f);
+      v = sinf(x) + 0.4f * sinf(2.0f * x + g.stepFrac * (float)PI / 180.0f);
     }
     y[i] = v;
     sumSq += v * v;

@@ -802,8 +802,10 @@ def test_older_firmware_ignoring_the_waveform_is_reported(make_link):
     assert transport.written == [b"PATTERN 200 2 25 30 0.2\n"]
 
 
-def test_the_guidance_preset_is_one_of_the_firmwares_nine():
-    assert config().guidance_preset == 1
+def test_the_guidance_preset_is_one_of_the_firmwares_ten():
+    # 9 is the friend's sketch as it is (the fixed mode); 0-8 are the pilot's tug trains.
+    assert config().guidance_preset == 9
+    config(guidance_preset=0)
     config(guidance_preset=8)
     with pytest.raises(ValueError, match="guidance_preset"):
-        config(guidance_preset=9)
+        config(guidance_preset=10)

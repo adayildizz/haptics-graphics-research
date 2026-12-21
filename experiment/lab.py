@@ -29,7 +29,7 @@ from pathlib import Path
 import yaml
 
 from . import constant_stimuli, data_logger
-from .config import CUE_SHAPES, GUIDANCE_PRESET_NAMES, GUIDANCE_PRESETS, ExperimentConfig, config_to_dict, load_experiment_config
+from .config import CUE_SHAPES, GUIDANCE_FIXED_PRESET, GUIDANCE_PRESET_NAMES, GUIDANCE_TUNABLE_PRESETS, ExperimentConfig, config_to_dict, load_experiment_config
 from .force_session import cal_file_path
 from .start import (
     ADVANCED_OVERRIDES,
@@ -489,15 +489,26 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     )
 
     design_preset = load_experiment_config(SESSION_CONFIG).guidance_preset
-    preset_var = tk.IntVar(value=design_preset)
-    tk.Label(frame, text="6. Yönlendirme dalgası (sadece pilot)", font=base).pack(anchor="w", pady=(12, 0))
+    preset_var = tk.IntVar(value=1)  # the tunable mode's first choice: 50 Hz at twice the level
+    tuned_var = tk.BooleanVar(value=False)  # False: "ayarlamasız", the lab guidance sketch as it is
+    tk.Label(frame, text="6. Yönlendirme dalgası", font=base).pack(anchor="w", pady=(12, 0))
+    mode_row = ttk.Frame(frame)
+    mode_row.pack(anchor="w", padx=12)
+    mode_buttons = []
+    for value, label in (
+        (False, f"Ayarlamasız ({GUIDANCE_PRESET_NAMES[GUIDANCE_FIXED_PRESET]})"),
+        (True, "Ayarlamalı (sadece pilot): 0-8 çekiş dizileri"),
+    ):
+        button = ttk.Radiobutton(mode_row, text=label, value=value, variable=tuned_var, style="Big.TRadiobutton")
+        button.pack(anchor="w")
+        mode_buttons.append(button)
     preset_row = ttk.Frame(frame)
     preset_row.pack(anchor="w", padx=12, fill="x")
     preset_scale = tk.Scale(
         preset_row,
         variable=preset_var,
         from_=0,
-        to=GUIDANCE_PRESETS - 1,
+        to=GUIDANCE_TUNABLE_PRESETS - 1,
         resolution=1,
         orient="horizontal",
         length=300,
@@ -580,7 +591,9 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
             shape_var.get() if with_cue else None,
             noise_var.get(),
             overrides,
-            preset_var.get() if guide_bar_open(participant_var.get(), condition_var.get(), level_set) else None,
+            preset_var.get()
+            if tuned_var.get() and guide_bar_open(participant_var.get(), condition_var.get(), level_set)
+            else None,
         )
         checks = [*readiness(cfg, condition_var.get()), check_noise(cfg, design_volume), check_advanced(overrides)]
         return cfg, checks, None
@@ -589,13 +602,20 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
         clear_button.configure(state="normal" if ADVANCED_OVERRIDES.exists() else "disabled")
         for button in shape_buttons:
             button.configure(state="normal" if condition_var.get() in WITH_CUE else "disabled")
-        open_bar = guide_bar_open(participant_var.get(), condition_var.get(), level_set)
+        pilot_open = guide_bar_open(participant_var.get(), condition_var.get(), level_set)
+        if not pilot_open:
+            tuned_var.set(False)  # a real session always plays the lab sketch as it is
+        mode_buttons[0].configure(state="normal" if condition_var.get() in WITH_GUIDANCE else "disabled")
+        mode_buttons[1].configure(state="normal" if pilot_open else "disabled")
+        open_bar = pilot_open and tuned_var.get()
         preset_scale.configure(state="normal" if open_bar else "disabled", fg="black" if open_bar else "#999999")
-        preset_name.configure(text=GUIDANCE_PRESET_NAMES[preset_var.get()])
+        preset_name.configure(text=GUIDANCE_PRESET_NAMES[preset_var.get()] if open_bar else "")
         if condition_var.get() not in WITH_GUIDANCE:
             preset_hint.configure(text="Yönlendirmeli koşullarda (EA + yönlendirme, Hibrit).")
+        elif not pilot_open:
+            preset_hint.configure(text="Gerçek oturum: ayarlamasız. Ayarlamalı mod için kod PILOT… ya da TEST… ile başlasın.")
         elif not open_bar:
-            preset_hint.configure(text=f"Gerçek oturumda tasarım dosyasındaki dalga ({design_preset}). Pilot için kod PILOT… ya da TEST… ile başlasın.")
+            preset_hint.configure(text="Arkadaşının kodu olduğu gibi (240 ms kesintisiz çekiş).")
         else:
             preset_hint.configure(text="Deney sırasında klavyenin üst sırasındaki 0-8 tuşlarıyla da değişir; her denemenin dalgası CSV'ye yazılır.")
         for child in checks_frame.winfo_children():
@@ -685,7 +705,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
 
     start_button.configure(command=on_start)
     noise_var.trace_add("write", on_noise_change)
-    for var in (participant_var, condition_var, hand_var, shape_var, preset_var):
+    for var in (participant_var, condition_var, hand_var, shape_var, preset_var, tuned_var):
         var.trace_add("write", refresh)
     refresh()
     root.mainloop()

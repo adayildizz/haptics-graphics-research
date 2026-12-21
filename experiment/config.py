@@ -21,7 +21,9 @@ CARRIER_FREQUENCY = 125       # Hz
 PEAK_VOLTAGE = 4.0            # Vpp, before external amplification
 MIN_VOLTAGE = 0.0             # V when the electroadhesion signal is off
 DISABLE_OUTPUT_WHEN_OFF = True
-GUIDANCE_PRESETS = 9  # firmware/esp32_cue: GUIDE_PRESETS
+GUIDANCE_PRESETS = 10  # firmware/esp32_cue: GUIDE_PRESETS
+GUIDANCE_FIXED_PRESET = 9  # the lab guidance sketch as it is: "fixed" mode, and every real session
+GUIDANCE_TUNABLE_PRESETS = 9  # 0-8: the pilot's tug trains ("tunable" mode: the launcher's bar and the keys 0-8)
 # The presets (firmware GUIDE[], 21 Dec: every pull a train of tugs, made to feel clearly left or right): short names
 # for the launcher and the operator's screen, and each pull's total length (tugs and gaps), which is how long a
 # GUIDE_STOP can still end it.
@@ -35,8 +37,9 @@ GUIDANCE_PRESET_NAMES = (
     "40 Hz, 2× güç, 2 uzun çekiş",
     "75 Hz + harmonik 90°, 2× güç",
     "50 Hz, 3× güç, 3 çekiş (tavan)",
+    "arkadaşın kodu: 75 Hz, kesintisiz 240 ms",
 )
-GUIDANCE_PRESET_MS = (340, 340, 325, 400, 340, 410, 380, 340, 340)
+GUIDANCE_PRESET_MS = (340, 340, 325, 400, 340, 410, 380, 340, 340, 240)
 OFFSET_V = 0
 WAVE_SQUARE = "SQU"
 VISA_ADDRESS = "TCPIP0::169.254.2.20::inst0::INSTR"
@@ -216,9 +219,9 @@ class ExperimentConfig:
     guidance_dead_zone_mm: float = 5.0  # no pull this close to the middle of the gap, where "nearest" flips
     guidance_min_interval_ms: float = 1200.0  # between two pulls (the other sketch's cooldown)
     guidance_flip: bool = False  # swap left and right, if the pull is felt the wrong way round on the wrist
-    # The pull's waveform, one of the lab guidance sketch's presets (firmware GUIDE_PRESET, 21 Dec): 0 the 50 Hz
-    # step-and-ramp, 1-4 75 Hz plus 0.4 of its second harmonic, 5-8 100 Hz plus 1.5 of it, at phases 0/45/90/135 deg.
-    guidance_preset: int = 1
+    # The pull (firmware GUIDE[], GUIDE_PRESET): 9, the default, is the lab guidance sketch as it is ("ayarlamasız");
+    # 0-8 are the pilot's tug trains ("ayarlamalı": the launcher's bar and, live, the keys 0-8).
+    guidance_preset: int = GUIDANCE_FIXED_PRESET
 
     @property
     def is_pilot(self) -> bool:

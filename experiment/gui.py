@@ -133,7 +133,7 @@ FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
         ("guidance_dead_zone_mm", "Ortadaki ölü bölge (± mm)", "float"),
         ("guidance_min_interval_ms", "İki çekiş arası en az (ms)", "float"),
         ("guidance_flip", "Çekiş yönünü ters çevir", "bool"),
-        ("guidance_preset", "Çekiş dalga biçimi (0-8)", "int"),
+        ("guidance_preset", "Çekiş dalga biçimi (9 = ayarlamasız, 0-8 pilot)", "int"),
     ]),
 ]
 
@@ -228,7 +228,7 @@ FIELD_HELP: dict[str, str] = {
     "guidance_dead_zone_mm": "İki çubuğun arasındaki boşluğun ortasında 'en yakın çubuk' yer değiştirir; bu kadar "
     "yakınında çekiş verilmez, yön sağa sola gidip gelmesin diye (±5 mm).",
     "guidance_min_interval_ms": "İki çekiş arasındaki en kısa süre (diğer koddaki gibi 1200 ms).",
-    "guidance_preset": "9 hazır çekiş dizisi (hepsi kısa çekişler, aralarında sessizlik): 0 referans (50 Hz, 0,20 V); "
+    "guidance_preset": "9 = arkadaşının kodu olduğu gibi (ayarlamasız, gerçek oturumlar). 0-8: pilot çekiş dizileri (hepsi kısa çekişler, aralarında sessizlik): 0 referans (50 Hz, 0,20 V); "
     "1 iki kat güç; 2 40 Hz; 3 30 Hz; 4 keskin basamak; 5 hızlı 5 çekiş; 6 uzun 2 çekiş; 7 75 Hz + harmonik; "
     "8 üç kat güç (tavan).",
     "guidance_flip": "Bileklikte çekiş ters yönde hissediliyorsa işaretle: GUIDE_LEFT ile GUIDE_RIGHT yer değiştirir.",

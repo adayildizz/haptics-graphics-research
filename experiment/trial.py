@@ -14,7 +14,7 @@ from . import audio_cues, display, masking_noise
 from .calibration import DisplayCalibration
 from .config import ExperimentConfig
 from .constant_stimuli import TrialSpec
-from .config import GUIDANCE_PRESET_NAMES
+from .config import GUIDANCE_FIXED_PRESET, GUIDANCE_PRESET_NAMES
 from .input_keys import OPERATOR_PAUSE, guide_preset_for_key, is_exit_key, is_pause_key, response_for_key
 from .signal_scheduler import SignalScheduler
 from .trace_store import CursorSample
@@ -156,7 +156,7 @@ def _run_trial(
     actually gets. It is expected to block until the word has been said.
     """
     # Pilots only: the top-row digits 0-8 change the guidance waveform live (the numpad's 4 and 6 stay answers).
-    live_presets = cfg.is_pilot and cfg.guidance_enabled
+    live_presets = cfg.is_pilot and cfg.guidance_enabled and cfg.guidance_preset != GUIDANCE_FIXED_PRESET
     if spec.cue_on is not None:  # hybrid session: this trial's own cue setting
         cfg = replace(cfg, cue_enabled=spec.cue_on, cue_hybrid=False)
     if spec.guidance_on is not None:  # hybrid guidance: this trial's own guidance setting

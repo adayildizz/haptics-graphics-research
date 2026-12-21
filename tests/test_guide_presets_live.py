@@ -1,4 +1,7 @@
-"""A pilot chooses the guidance waveform: the launcher's bar and the 0-8 keys during the session (Ada, 21 Dec)."""
+"""A pilot chooses the guidance waveform: the launcher's bar and the 0-8 keys during the session (Ada, 21 Dec).
+
+Two modes (Ada, 21 Dec): "ayarlamasız" is the friend's sketch as it is (preset 9, every real session);
+"ayarlamalı" is the pilot's nine tug trains (0-8), picked on the bar or with the digits."""
 
 from __future__ import annotations
 
@@ -46,7 +49,7 @@ def _keys_trial(monkeypatch, cfg):
 
 
 def test_a_pilot_changes_the_waveform_live_and_it_is_logged(monkeypatch):
-    cfg = config(guidance_enabled=True, participant_id="PILOT1")
+    cfg = config(guidance_enabled=True, participant_id="PILOT1", guidance_preset=1)  # the tunable mode
     link, attempt = _keys_trial(monkeypatch, cfg)
     assert "GUIDE_PRESET 6" in link.sent
     assert trial_render.GUIDE_PRESET == 6
@@ -66,6 +69,16 @@ def test_a_real_session_ignores_the_digits(monkeypatch):
     ] == ""
 
 
+def test_a_pilot_in_the_fixed_mode_keeps_the_friends_sketch(monkeypatch):
+    from experiment.config import GUIDANCE_FIXED_PRESET
+
+    cfg = config(guidance_enabled=True, participant_id="PILOT1")
+    assert cfg.guidance_preset == GUIDANCE_FIXED_PRESET
+    link, attempt = _keys_trial(monkeypatch, cfg)
+    assert not any(message.startswith("GUIDE_PRESET") for message in link.sent)
+    assert not [kind for _, kind, _ in attempt.events if kind == "guidance_preset"]
+
+
 def _timeout():
     from experiment.trial import TrialTimeout
 
@@ -73,7 +86,15 @@ def _timeout():
 
 
 def test_every_preset_has_a_name_and_a_length_for_the_stop():
-    from experiment.config import GUIDANCE_PRESET_MS, GUIDANCE_PRESET_NAMES, GUIDANCE_PRESETS
+    from experiment.config import (
+        GUIDANCE_FIXED_PRESET,
+        GUIDANCE_PRESET_MS,
+        GUIDANCE_PRESET_NAMES,
+        GUIDANCE_PRESETS,
+        GUIDANCE_TUNABLE_PRESETS,
+    )
 
     assert len(GUIDANCE_PRESET_NAMES) == len(GUIDANCE_PRESET_MS) == GUIDANCE_PRESETS
-    assert all(300 <= ms <= 450 for ms in GUIDANCE_PRESET_MS)  # every pull is a train of tugs, not 240 ms of buzz
+    tunable = GUIDANCE_PRESET_MS[:GUIDANCE_TUNABLE_PRESETS]
+    assert all(300 <= ms <= 450 for ms in tunable)  # the pilot's waveforms are trains of tugs
+    assert GUIDANCE_PRESET_MS[GUIDANCE_FIXED_PRESET] == 240  # the friend's sketch: one 240 ms pull

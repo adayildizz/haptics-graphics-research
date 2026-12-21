@@ -57,7 +57,7 @@ guidance_threshold_mm: 10.0      # sideways from the nearest bar's column
 guidance_dead_zone_mm: 5.0       # no pull this close to the middle of the gap
 guidance_min_interval_ms: 1200.0
 guidance_flip: false             # swap left/right if the pull is felt the wrong way
-guidance_preset: 1               # pull 0-8 (firmware GUIDE[]): 1 = 50 Hz ramp, twice the level, 3 tugs
+guidance_preset: 9               # 9: the lab guidance sketch as it is; 0-8: pilot tug trains (launcher, keys)
 
 carrier_freq_hz: 125.0
 voltage_peak: 4.0
