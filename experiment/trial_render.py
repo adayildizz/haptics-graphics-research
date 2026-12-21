@@ -26,6 +26,25 @@ CUE_LINK: CueLink | None = None
 CUE_FLUSH_S = 0.05  # at the end of a trial, how long to wait for a cue still being written
 
 
+# The guidance waveform the ESP32 plays now (config.guidance_preset at the start; a pilot changes it with the 0-8
+# keys during the session, change_guide_preset). None until the session sets it.
+GUIDE_PRESET: int | None = None
+
+
+def use_guide_preset(preset: int | None) -> None:
+    global GUIDE_PRESET
+    GUIDE_PRESET = preset
+
+
+def change_guide_preset(preset: int, now_s: float) -> None:
+    """A pilot's live change of the guidance waveform: sent to the ESP32 at once, used from the next pull on."""
+    from .cue_link import guide_preset_line
+
+    use_guide_preset(preset)
+    if CUE_LINK is not None:
+        CUE_LINK.send(guide_preset_line(preset), now_s)
+
+
 def reset_contact_gate() -> None:
     """Forget what the input device has shown (tests, or a new device)."""
     global CONTACT, _warned_no_touch

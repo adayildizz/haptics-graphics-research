@@ -27,6 +27,7 @@ TEXT: Color = (236, 240, 246)
 MUTED: Color = (140, 150, 166)
 CHIP: Color = (40, 46, 58)  # behind the key labels and the timer
 CHIP_ALERT: Color = (150, 52, 52)  # the timer's last seconds
+PILOT_TEXT: Color = (240, 170, 70)  # an operator line that only a pilot session shows
 HAPTIC_BORDER: Color = PANEL_EDGE
 FEEDBACK_CORRECT: Color = (92, 196, 140)
 FEEDBACK_INCORRECT: Color = (228, 100, 100)
@@ -142,6 +143,7 @@ def draw_trial(
     touch_pos: tuple[int, int] | None = None,
     remaining_time_s: float | None = None,
     total_trials: int | None = None,
+    status: str | None = None,
 ) -> None:
     width, height = screen.get_size()
     area = layout.haptic_area
@@ -180,6 +182,9 @@ def draw_trial(
     counter = trial_counter_text(is_practice, trial_index, total_trials)
     info = body_font.render(f"{counter}   ·   bar {bar_width_mm:g} mm", True, MUTED)
     screen.blit(info, info.get_rect(midleft=(30, header_y)))
+    if status:  # an operator's line under the header (a pilot's live guidance waveform)
+        line = body_font.render(status, True, PILOT_TEXT if "PILOT" in status else MUTED)
+        screen.blit(line, line.get_rect(midleft=(30, header_y + 34)))
 
     if remaining_time_s is not None:
         alert = countdown_seconds(remaining_time_s) <= 5

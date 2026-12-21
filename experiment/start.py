@@ -53,7 +53,9 @@ CONDITION_NAMES = {
 
 
 # Set in the launcher's own window (participant, hand, condition, noise level), so the advanced settings leave them.
-LAUNCHER_KEYS = frozenset({"participant_id", "dominant_hand", "masking_noise_volume", "pilot_session", *_OFF})
+LAUNCHER_KEYS = frozenset(
+    {"participant_id", "dominant_hand", "masking_noise_volume", "pilot_session", "guidance_preset", *_OFF}
+)
 
 
 def condition_of(cfg: ExperimentConfig) -> str:
@@ -100,6 +102,7 @@ def session_config(
     cue_shape: str | None = None,
     noise_volume: float | None = None,
     overrides: dict | None = None,
+    guide_preset: int | None = None,
 ) -> ExperimentConfig:
     """The design file with only the participant, the cue (and, if given, the hand, a pilot level set and the cue's
     shape, config.CUE_SHAPES, and the masking noise level) changed. ``overrides`` are the settings changed in the
@@ -121,6 +124,9 @@ def session_config(
             cfg = replace(cfg, **changed, pilot_session=True)
     if noise_volume is not None and abs(round(noise_volume, 2) - cfg.masking_noise_volume) > 1e-9:
         cfg = replace(cfg, masking_noise_volume=round(noise_volume, 2), pilot_session=True)
+    if guide_preset is not None and cfg.guidance_enabled and int(guide_preset) != cfg.guidance_preset:
+        # The launcher's waveform bar (pilots only): another waveform than the design file's is a pilot setting.
+        cfg = replace(cfg, guidance_preset=int(guide_preset), pilot_session=True)
     tallest = cfg.base_height_mm * (1 + cfg.delta_max_pct)
     if tallest > HAPTIC_SURFACE_HEIGHT_MM:
         raise ValueError(f"the tallest bar would be {tallest:g} mm, taller than the {HAPTIC_SURFACE_HEIGHT_MM:g} mm glass")

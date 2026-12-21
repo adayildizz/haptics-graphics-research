@@ -58,6 +58,14 @@ class OperatorPause:
 OPERATOR_PAUSE = OperatorPause()
 
 
+def guide_preset_for_key(key: int, pygame_module: Any) -> int | None:
+    """The main keyboard's 0-8 (not the numpad's): a pilot's live guidance waveform; None for any other key."""
+    for preset in range(9):
+        if key == getattr(pygame_module, f"K_{preset}"):
+            return preset
+    return None
+
+
 def response_for_key(key: int, pygame_module: Any) -> Literal["left", "right"] | None:
     if key in (pygame_module.K_LEFT, pygame_module.K_KP4):
         return "left"

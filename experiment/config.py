@@ -22,6 +22,12 @@ PEAK_VOLTAGE = 4.0            # Vpp, before external amplification
 MIN_VOLTAGE = 0.0             # V when the electroadhesion signal is off
 DISABLE_OUTPUT_WHEN_OFF = True
 GUIDANCE_PRESETS = 9  # firmware/esp32_cue: GUIDE_PRESETS
+# Short names of the presets, for the launcher and the operator's screen.
+GUIDANCE_PRESET_NAMES = (
+    "50 Hz rampa",
+    "75 Hz +0,4·2f 0°", "75 Hz +0,4·2f 45°", "75 Hz +0,4·2f 90°", "75 Hz +0,4·2f 135°",
+    "100 Hz +1,5·2f 0°", "100 Hz +1,5·2f 45°", "100 Hz +1,5·2f 90°", "100 Hz +1,5·2f 135°",
+)  # fmt: skip
 OFFSET_V = 0
 WAVE_SQUARE = "SQU"
 VISA_ADDRESS = "TCPIP0::169.254.2.20::inst0::INSTR"
@@ -204,6 +210,13 @@ class ExperimentConfig:
     # The pull's waveform, one of the lab guidance sketch's presets (firmware GUIDE_PRESET, 21 Dec): 0 the 50 Hz
     # step-and-ramp, 1-4 75 Hz plus 0.4 of its second harmonic, 5-8 100 Hz plus 1.5 of it, at phases 0/45/90/135 deg.
     guidance_preset: int = 1
+
+    @property
+    def is_pilot(self) -> bool:
+        """A pilot session: a pilot setting was used, or the participant code starts with PILOT or TEST."""
+        from .data_logger import is_pilot_code
+
+        return self.pilot_session or is_pilot_code(self.participant_id)
 
     @property
     def uses_esp32(self) -> bool:

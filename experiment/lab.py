@@ -29,7 +29,7 @@ from pathlib import Path
 import yaml
 
 from . import constant_stimuli, data_logger
-from .config import CUE_SHAPES, ExperimentConfig, config_to_dict, load_experiment_config
+from .config import CUE_SHAPES, GUIDANCE_PRESET_NAMES, GUIDANCE_PRESETS, ExperimentConfig, config_to_dict, load_experiment_config
 from .force_session import cal_file_path
 from .start import (
     ADVANCED_OVERRIDES,
@@ -61,6 +61,12 @@ CUE_SHAPE_LABELS = {
 CUE_SHAPE_SHORT = {"pulses": "çift darbe", "click": "sönümlü tık", "custom": "özel (gelişmiş ayarlar)"}
 NOISE_LABELS = {"white": "beyaz", "brown": "kahverengi (brown)"}
 WITH_CUE = ("cue", "hybrid")  # the conditions with the top-edge cue, where its shape matters
+WITH_GUIDANCE = ("guide", "hybrid")  # the conditions with the guidance pull, where its waveform matters
+
+
+def guide_bar_open(participant: str, condition: str, level_set: str | None) -> bool:
+    """The waveform bar is for pilots only (Ada, 21 Dec): a guidance condition, and a PILOT/TEST code or a level set."""
+    return condition in WITH_GUIDANCE and (data_logger.is_pilot_code(participant) or level_set is not None)
 HAND_LABELS = {"right": "Sağ el", "left": "Sol el"}
 PARTICIPANT_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -482,6 +488,28 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
         side="left", pady=(14, 0)
     )
 
+    design_preset = load_experiment_config(SESSION_CONFIG).guidance_preset
+    preset_var = tk.IntVar(value=design_preset)
+    tk.Label(frame, text="6. Yönlendirme dalgası (sadece pilot)", font=base).pack(anchor="w", pady=(12, 0))
+    preset_row = ttk.Frame(frame)
+    preset_row.pack(anchor="w", padx=12, fill="x")
+    preset_scale = tk.Scale(
+        preset_row,
+        variable=preset_var,
+        from_=0,
+        to=GUIDANCE_PRESETS - 1,
+        resolution=1,
+        orient="horizontal",
+        length=300,
+        showvalue=True,
+        font=("TkDefaultFont", 11),
+    )
+    preset_scale.pack(side="left")
+    preset_name = tk.Label(preset_row, font=("TkDefaultFont", 11), fg="#555555")
+    preset_name.pack(side="left", padx=(16, 0), pady=(14, 0))
+    preset_hint = ttk.Label(frame, style="Small.TLabel", justify="left", wraplength=560)
+    preset_hint.pack(anchor="w", padx=12)
+
     checks_box = ttk.LabelFrame(frame, text="Hazırlık kontrolü", padding=10)
     checks_box.pack(fill="x", pady=(16, 8))
     checks_frame = ttk.Frame(checks_box)
@@ -552,6 +580,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
             shape_var.get() if with_cue else None,
             noise_var.get(),
             overrides,
+            preset_var.get() if guide_bar_open(participant_var.get(), condition_var.get(), level_set) else None,
         )
         checks = [*readiness(cfg, condition_var.get()), check_noise(cfg, design_volume), check_advanced(overrides)]
         return cfg, checks, None
@@ -560,6 +589,15 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
         clear_button.configure(state="normal" if ADVANCED_OVERRIDES.exists() else "disabled")
         for button in shape_buttons:
             button.configure(state="normal" if condition_var.get() in WITH_CUE else "disabled")
+        open_bar = guide_bar_open(participant_var.get(), condition_var.get(), level_set)
+        preset_scale.configure(state="normal" if open_bar else "disabled", fg="black" if open_bar else "#999999")
+        preset_name.configure(text=GUIDANCE_PRESET_NAMES[preset_var.get()])
+        if condition_var.get() not in WITH_GUIDANCE:
+            preset_hint.configure(text="Yönlendirmeli koşullarda (EA + yönlendirme, Hibrit).")
+        elif not open_bar:
+            preset_hint.configure(text=f"Gerçek oturumda tasarım dosyasındaki dalga ({design_preset}). Pilot için kod PILOT… ya da TEST… ile başlasın.")
+        else:
+            preset_hint.configure(text="Deney sırasında klavyenin üst sırasındaki 0-8 tuşlarıyla da değişir; her denemenin dalgası CSV'ye yazılır.")
         for child in checks_frame.winfo_children():
             child.destroy()
         try:
@@ -647,7 +685,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
 
     start_button.configure(command=on_start)
     noise_var.trace_add("write", on_noise_change)
-    for var in (participant_var, condition_var, hand_var, shape_var):
+    for var in (participant_var, condition_var, hand_var, shape_var, preset_var):
         var.trace_add("write", refresh)
     refresh()
     root.mainloop()

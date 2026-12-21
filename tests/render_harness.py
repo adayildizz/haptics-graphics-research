@@ -85,6 +85,7 @@ class Script:
             for x, y in scenario["path"]
         ]
         self.end = scenario["end"]
+        self.keys = scenario.get("keys", {})  # frame -> an extra key pressed then (pygame K_*)
         # Optional touch script: {frame: True/False} switches the left button, as the touch frame reports contact.
         self.touch: dict[int, bool] = scenario.get("touch", {})
         self.contact = self.touch.get(0, False)
@@ -109,6 +110,8 @@ class Script:
 
     def events(self) -> list:
         events = []
+        if self.frame in self.keys:
+            events.append(pygame.event.Event(pygame.KEYDOWN, key=self.keys.pop(self.frame)))
         if self.frame in self.touch and self.frame > 0 and self.touch[self.frame] != self.contact:
             self.contact = self.touch[self.frame]
             kind = pygame.MOUSEBUTTONDOWN if self.contact else pygame.MOUSEBUTTONUP
