@@ -300,9 +300,36 @@ def test_close_stops_the_thread_and_disconnects():
 
 def test_auto_finds_the_esp32_among_the_serial_ports():
     ports = [port("COM3", 0x8087), port("COM7", 0x303A), port("COM9", None)]  # e.g. a Bluetooth modem, the ESP32
-    assert find_esp32_port(ports) == "COM7"
-    with pytest.raises(ConnectionError, match="no ESP32 found on USB"):
-        find_esp32_port([port("COM3", 0x8087)])
+    assert find_esp32_port(ports, probe=lambda name: pytest.fail("the C3 needs no probe")) == "COM7"
+    with pytest.raises(ConnectionError, match=r"no ESP32 found on USB \(tried: COM3\)"):
+        find_esp32_port([port("COM3", 0x8087)], probe=lambda name: False)
+    with pytest.raises(ConnectionError, match="no USB serial port at all"):
+        find_esp32_port([port("COM1", None)], probe=lambda name: False)
+
+
+def test_auto_finds_a_board_with_a_usb_serial_chip_by_asking_the_firmware():
+    asked = []
+
+    def probe(name):
+        asked.append(name)
+        return name == "COM5"
+
+    ports = [port("COM9", None), port("COM3", 0x8087), port("COM5", 0x1A86)]  # COM5: a CH340 board
+    assert find_esp32_port(ports, probe=probe) == "COM5"
+    assert asked == ["COM5"]  # known chips are asked first; ports without a USB ID never
+    assert find_esp32_port([port("COM3", 0x8087), port("COM4", 0x2341)], probe=lambda n: n == "COM4") == "COM4"
+    # no answer (e.g. the board was still restarting), but one CP210x board is plugged in: use it
+    assert find_esp32_port([port("COM3", 0x8087), port("COM6", 0x10C4)], probe=lambda n: False) == "COM6"
+    with pytest.raises(ConnectionError, match="COM6, COM8"):
+        find_esp32_port([port("COM6", 0x10C4), port("COM8", 0x10C4)], probe=lambda n: False)
+
+
+def test_firmware_lines_are_recognised_for_any_version():
+    from experiment.cue_link import is_firmware_line
+
+    assert is_firmware_line('ignored (usb): "PING"')
+    assert is_firmware_line("EA-CUE ready on USB and Bluetooth; pattern 200 2 25 30 0.2 (80 ms), until the PC sends PATTERN")
+    assert not is_firmware_line("OK")
 
 
 def test_the_settings_choose_usb_or_bluetooth():
@@ -337,9 +364,10 @@ def test_over_usb_a_named_port_is_used_as_given(monkeypatch, make_link):
 
 def test_without_the_esp32_on_usb_the_link_says_why_and_keeps_trying(monkeypatch, make_link):
     fake_pyserial(monkeypatch, [port("COM3", 0x8087)])
+    monkeypatch.setattr(cue_link_module, "PROBE_TIMEOUT_S", 0.1)  # COM3 is asked, and does not answer
     link = make_link(SerialTransport("auto"))
     wait_until(lambda: link.last_error is not None)
-    assert "no ESP32 found on USB" in link.last_error
+    assert "no ESP32 found on USB (tried: COM3)" in link.last_error
     assert not link.connected
 
 
@@ -711,3 +739,15 @@ def test_the_esp32s_answer_to_a_click_is_understood(reply, state):
 
 def test_a_flat_pattern_is_not_confirmed_by_a_click_answer():
     assert parse_pattern_reply("PATTERN OK 200 2 25 30 0.2 5 (80 ms)", DEFAULT_PATTERN).state == PATTERN_ERROR
+
+
+def test_auto_connects_to_a_board_behind_a_usb_serial_chip(monkeypatch, make_link):
+    """A CH340 board: the firmware answers the probe, the link opens it, waits for it, and the pattern is confirmed."""
+    monkeypatch.setattr(FakeSerial, "answers", {b"PING\n": b'ignored (usb): "PING"\n'})
+    opened = fake_pyserial(monkeypatch, [port("COM1", None), port("COM5", 0x1A86)])
+    link = make_link(SerialTransport("auto"))
+    wait_until(lambda: link.connected)
+    assert [serial.port for serial in opened] == ["COM5", "COM5"]  # the probe, then the session's own connection
+    assert all(serial.lines_at_open == (False, False) for serial in opened)
+    assert opened[0].is_open is False  # the probe closed its port
+    assert opened[1].written[0] == b"PING\n"  # waited for the board before anything else

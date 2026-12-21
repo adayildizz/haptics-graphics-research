@@ -892,8 +892,12 @@ which is a placeholder until the pulse pattern is chosen.
 - `cue_enabled`: off by default;
 - `cue_connection`: `usb` (the default; the Type-C data cable, no Bluetooth
   needed) or `bluetooth`;
-- `cue_port`: for USB, `auto` (the ESP32 is found by its USB vendor ID) or a
-  port name such as `COM5`. No other program, such as a serial monitor, may
+- `cue_port`: for USB, `auto` or a port name such as `COM5`. `auto` takes the
+  ESP32-C3's own USB port at once (Espressif's vendor ID); otherwise it asks every
+  USB serial port, boards with a CH340/CP210x/FTDI chip first, whether the cue
+  firmware answers (`PING`, which any firmware version answers and which plays
+  nothing), and uses the first that does. The error names the ports it tried. No
+  other program, such as a serial monitor, may
   have the port open;
 - `cue_device_name`: for Bluetooth, `EA-CUE`;
 - `cue_rearm_mm`, `cue_corner_mm`, `cue_jump_mm` and `cue_min_interval_ms`:

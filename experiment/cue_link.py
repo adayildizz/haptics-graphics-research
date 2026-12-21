@@ -23,6 +23,10 @@ CONNECTIONS = ("usb", "bluetooth")
 DEVICE_NAME = "EA-CUE"
 CUE_UUID = "03c34c2a-b29f-4040-b812-5778ed2507cd"  # the ESP32's CUE characteristic; see firmware/esp32_cue/README.md
 ESPRESSIF_USB_VID = 0x303A  # the ESP32-C3's own USB port reports this vendor ID
+# Other ESP32 boards reach USB through a USB-serial chip, which reports its own maker's vendor ID instead.
+USB_SERIAL_CHIPS = {0x1A86: "CH340/CH9102", 0x10C4: "CP210x", 0x0403: "FTDI"}
+PROBE_TIMEOUT_S = 2.5  # per port: long enough for a board that restarts when its port is opened (~1 s) to answer
+PROBE_LINE = b"PING\n"  # not a message: any version of the firmware answers 'ignored (usb): "PING"' and plays nothing
 USB_BAUD = 115200  # ignored by the ESP32-C3's own USB port, which runs at USB speed
 USB_WRITE_TIMEOUT_S = 0.05
 SCAN_TIMEOUT_S = 10.0
@@ -257,12 +261,88 @@ class BleakTransport:
             await self._client.disconnect()
 
 
-def find_esp32_port(ports) -> str:
-    """The serial port of the first ESP32 among ``ports`` (pyserial's port list), found by its USB vendor ID."""
-    found = [port.device for port in ports if getattr(port, "vid", None) == ESPRESSIF_USB_VID]
-    if not found:
-        raise ConnectionError("no ESP32 found on USB (is the cable a data cable, and the board plugged in?)")
-    return found[0]
+def usb_candidates(ports) -> list:
+    """The USB serial ports that may be the ESP32, most likely first: Espressif's own USB, then known USB-serial chips,
+    then any other USB port. Ports without a USB vendor ID (COM1, Bluetooth serial links) are never the ESP32."""
+    usb = [port for port in ports if getattr(port, "vid", None) is not None]
+
+    def rank(port) -> int:
+        if port.vid == ESPRESSIF_USB_VID:
+            return 0
+        return 1 if port.vid in USB_SERIAL_CHIPS else 2
+
+    return sorted(usb, key=rank)
+
+
+def is_firmware_line(line: str) -> bool:
+    """Whether a line comes from the cue firmware (any version): its start-up line, or its answer to any line."""
+    return line.startswith(("ignored (usb)", "PATTERN OK", "PATTERN ERROR")) or "ready on USB" in line
+
+
+def probe_port(name: str, timeout_s: float | None = None) -> bool:
+    """Whether the cue firmware answers on serial port ``name``: sends PING (twice, in case the board was restarting)
+    and waits for a firmware line. Never raises; a port that cannot be opened is not the ESP32 (or is in use)."""
+    try:
+        import serial
+
+        port = serial.Serial()
+        port.port = name
+        port.baudrate = USB_BAUD
+        port.timeout = 0.05
+        port.write_timeout = 0.2
+        port.dtr = False  # as in SerialTransport: on the ESP32-C3's own USB port, toggling these resets the chip
+        port.rts = False
+        port.open()
+    except Exception:
+        return False
+    if timeout_s is None:
+        timeout_s = PROBE_TIMEOUT_S
+    try:
+        start = time.perf_counter()
+        port.write(PROBE_LINE)
+        resent = False
+        pending = b""
+        while time.perf_counter() - start < timeout_s:
+            if not resent and time.perf_counter() - start > timeout_s / 2:
+                port.write(PROBE_LINE)
+                resent = True
+            pending += port.read(port.in_waiting or 1)
+            while b"\n" in pending:
+                raw, pending = pending.split(b"\n", 1)
+                if is_firmware_line(raw.decode("ascii", "replace").strip()):
+                    return True
+        return False
+    except Exception:
+        return False
+    finally:
+        try:
+            port.close()
+        except Exception:
+            pass
+
+
+def find_esp32_port(ports, probe=probe_port) -> str:
+    """The serial port of the ESP32 among ``ports`` (pyserial's port list).
+
+    The ESP32-C3's own USB port is recognised by Espressif's vendor ID at once. Any other USB serial port (a board
+    with a CH340/CP210x/FTDI chip, or an unknown one) is asked with ``probe`` whether the cue firmware answers there;
+    the first that answers is it. If none answers but exactly one known USB-serial chip is plugged in, that one is used.
+    """
+    candidates = usb_candidates(ports)
+    for port in candidates:
+        if port.vid == ESPRESSIF_USB_VID:
+            return port.device
+    for port in candidates:
+        if probe(port.device):
+            return port.device
+    chips = [port for port in candidates if port.vid in USB_SERIAL_CHIPS]
+    if len(chips) == 1:
+        return chips[0].device
+    tried = ", ".join(port.device for port in candidates) or "no USB serial port at all"
+    raise ConnectionError(
+        f"no ESP32 found on USB (tried: {tried}); is the cable a data cable, the board plugged in, "
+        "and the serial monitor closed?"
+    )
 
 
 class SerialTransport:
@@ -282,7 +362,10 @@ class SerialTransport:
         import serial
         from serial.tools import list_ports
 
-        name = find_esp32_port(list_ports.comports()) if self.port == "auto" else self.port
+        ports = list_ports.comports()
+        name = find_esp32_port(ports) if self.port == "auto" else self.port
+        # A board behind a USB-serial chip may restart when its port is opened: wait for its start-up line below.
+        restarts = any(p.device == name and getattr(p, "vid", None) != ESPRESSIF_USB_VID for p in ports)
         port = serial.Serial()
         port.port = name
         port.baudrate = USB_BAUD
@@ -293,6 +376,26 @@ class SerialTransport:
         port.rts = False
         port.open()
         self._serial = port
+        if restarts:
+            await self._wait_until_ready(PROBE_TIMEOUT_S)
+
+    async def _wait_until_ready(self, timeout_s: float) -> None:
+        """Wait (at most ``timeout_s``) until the firmware prints a line, so the PATTERN line is not lost in a restart."""
+        self._serial.write(PROBE_LINE)
+        deadline = time.perf_counter() + timeout_s
+        pending = b""
+        while time.perf_counter() < deadline:
+            chunk = self._serial.read(self._serial.in_waiting or 1)
+            if not chunk:
+                await asyncio.sleep(0.02)
+                continue
+            pending += chunk
+            while b"\n" in pending:
+                raw, pending = pending.split(b"\n", 1)
+                if is_firmware_line(raw.decode("ascii", "replace").strip()):
+                    return
+            if b"ready on USB" in pending:
+                return
 
     async def write(self, data: bytes) -> None:
         self._serial.write(data)
