@@ -102,10 +102,14 @@ class Attempt:
 
 
 def find_traces(data_path: Path) -> list[Path]:
-    """A single trace file, or every ``*_trace.sqlite3`` directly inside a folder."""
+    """A single trace file, or every ``*_trace.sqlite3`` inside a folder and its subfolders.
+
+    Point it at ``experiment/data/participants`` for every real session, at ``participants/P03`` for one
+    participant, or at one session folder; pilots sit apart in ``experiment/data/pilot``.
+    """
     if data_path.is_file():
         return [data_path]
-    return sorted(data_path.glob("*_trace.sqlite3"))
+    return sorted(data_path.rglob("*_trace.sqlite3"))
 
 
 def _columns(connection: sqlite3.Connection, table: str) -> set[str]:

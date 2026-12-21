@@ -131,7 +131,8 @@ def test_the_noise_bar_changes_only_the_level_and_warns_as_a_pilot():
     check = lab.check_noise(louder, design)
     assert check.state == lab.WARN and "PİLOT" in check.detail and "0.45" in check.detail
     assert "beyaz 0.45" in lab.design_summary(louder)
-    assert replace(louder, masking_noise_volume=0.30) == same  # nothing else moved
+    assert louder.pilot_session  # its files go to data/pilot/
+    assert replace(louder, masking_noise_volume=0.30, pilot_session=False) == same  # nothing else moved
     assert lab.check_noise(replace(louder, masking_noise=False), design).state == lab.OK
 
 

@@ -159,6 +159,9 @@ class ExperimentConfig:
     # True: the noise plays only while a trial runs (the participant exploring), and is silent during spoken
     # sentences, feedback and transitions (Ada, 20 Dec). False: the whole session, as before.
     masking_noise_trials_only: bool = True
+    # Set by the launcher and experiment.start when a pilot setting is used (a --levels set, or a noise level other
+    # than the design file's): the session's files then go to data/pilot/ (data_logger.session_folder).
+    pilot_session: bool = False
 
     # Display
     blind_test_mode: bool = False  # hide the bars/columns entirely; find them by touch only

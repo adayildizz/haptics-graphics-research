@@ -421,7 +421,7 @@ def test_main_opens_the_cue_link_names_it_on_the_start_screen_and_closes_it(monk
     assert not any(t.name == "cue-link" and t.is_alive() for t in threading.enumerate())
     assert trial_render.CUE_LINK is None
     # The session record: the five settings in the config snapshot and the trace, and what became of the pattern.
-    (snapshot_path,) = tmp_path.glob("T1_*_config.json")
+    (snapshot_path,) = tmp_path.rglob("T1_*_config.json")
     snapshot = json.loads(snapshot_path.read_text())
     assert [snapshot[key] for key in ("cue_frequency_hz", "cue_pulse_count", "cue_pulse_ms", "cue_gap_ms")] == [
         200.0,
@@ -433,7 +433,7 @@ def test_main_opens_the_cue_link_names_it_on_the_start_screen_and_closes_it(monk
     (logged,) = snapshot["cue_pattern_log"]
     assert (logged["line"], logged["state"]) == ("PATTERN 200 2 25 30 0.2", "confirmed")
     assert logged["detail"] == "PATTERN OK 200 2 25 30 0.2 (80 ms)"
-    (trace_path,) = tmp_path.glob("T1_*_trace.sqlite3")
+    (trace_path,) = tmp_path.rglob("T1_*_trace.sqlite3")
     with sqlite3.connect(trace_path) as db:
         (value,) = db.execute("SELECT value FROM trace_metadata WHERE key = 'cue_pattern_log'").fetchone()
         (config_json,) = db.execute("SELECT config_json FROM sessions").fetchone()
@@ -462,7 +462,7 @@ def test_main_says_when_the_esp32_does_not_confirm_the_pattern(monkeypatch, tmp_
     assert "NOT confirmed: no reply (old firmware?); the ESP32 then plays its built-in pattern" in out
     assert "WARNING: the Haptuator cue pattern is not confirmed (PATTERN 200 2 25 30 0.2)" in out
     assert shown[0].endswith("Cue: connected, pattern 2 x 25 ms at 200 Hz, 0.2 - NOT confirmed (old firmware?).")
-    (snapshot_path,) = tmp_path.glob("T2_*_config.json")
+    (snapshot_path,) = tmp_path.rglob("T2_*_config.json")
     assert [entry["state"] for entry in json.loads(snapshot_path.read_text())["cue_pattern_log"]] == ["no reply"]
 
 

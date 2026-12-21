@@ -32,6 +32,7 @@ from .start import (
     LEVEL_SETS,
     RESOLVED_CONFIG,
     SESSION_CONFIG,
+    condition_of_snapshot,
     cue_shape_name,
     level_set_name,
     main_trial_count,
@@ -80,6 +81,7 @@ class PastSession:
     condition: str  # "ea" | "cue" | "hybrid"
     trials: int  # main-block trials answered (practice excluded)
     cue_shape: str = ""  # "pulses" | "click" | "custom" for sessions with the cue, "" without
+    folder: Path | None = None  # where its files are (its session folder, or the data folder for older sessions)
 
     @property
     def cue_shape_suffix(self) -> str:
@@ -106,7 +108,7 @@ def past_sessions(participant: str, data_dir: Path = data_logger.DATA_DIR) -> li
         return []
     pattern = re.compile(rf"{re.escape(participant)}_(\d{{8}}_\d{{6}})_config\.json")
     found = []
-    for path in sorted(data_dir.iterdir()):
+    for path in data_logger.find_files(data_dir, f"{participant}_*_config.json"):
         match = pattern.fullmatch(path.name)
         if not match:
             continue
@@ -115,15 +117,11 @@ def past_sessions(participant: str, data_dir: Path = data_logger.DATA_DIR) -> li
         except (OSError, ValueError):
             continue
         session_id = f"{participant}_{match.group(1)}"
-        hybrid = snapshot.get("cue_hybrid") or snapshot.get("guidance_hybrid")
-        if hybrid:
-            condition = "hybrid"
-        elif snapshot.get("cue_enabled"):
-            condition = "cue"
-        else:
-            condition = "guide" if snapshot.get("guidance_enabled") else "ea"
+        condition = condition_of_snapshot(snapshot)
         shape = _snapshot_cue_shape(snapshot) if condition in WITH_CUE else ""
-        found.append(PastSession(session_id, condition, _main_trials(data_dir / f"{session_id}_trials.csv"), shape))
+        trials_path = path.with_name(f"{session_id}_trials.csv")
+        found.append(PastSession(session_id, condition, _main_trials(trials_path), shape, path.parent))
+    found.sort(key=lambda session: session.session_id.removeprefix(participant))  # by date and time, oldest first
     return found
 
 
@@ -310,7 +308,7 @@ def session_result(participant: str, data_dir: Path = data_logger.DATA_DIR) -> s
     if not sessions:
         return "Oturum kaydı bulunamadı (oturum başlamadan kapanmış olabilir)."
     last = sessions[-1]
-    rows = _read_rows(data_dir / f"{last.session_id}_trials.csv") if last.trials else []
+    rows = _read_rows((last.folder or data_dir) / f"{last.session_id}_trials.csv") if last.trials else []
     main_rows = [row for row in rows if str(row.get("is_practice", "0")) in ("0", "")]
     if not main_rows:
         return f"{last.session_id}: ana bloktan cevap kaydedilmedi."
