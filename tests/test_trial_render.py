@@ -305,7 +305,7 @@ def test_a_signal_failure_aborts_the_session_and_everything_before_it_is_on_disk
             stack.enter_context(patch.object(pygame.time, "wait", lambda _ms: None))
             stack.enter_context(patch.object(trial_module.display, "draw_trial", lambda *a, **k: None))
             stack.enter_context(patch.object(trial_module.audio_cues, "play_response_cue", lambda: None))
-            stack.enter_context(patch.object(main_module, "wait_for_continue_or_exit", lambda _screen, _message: True))
+            stack.enter_context(patch.object(main_module, "announce_or_exit", lambda _screen, _message, *_a, **_k: True))
             main_module.run_constant_stimuli(
                 None, script, CALIBRATION, signal, cfg, "P09_session", trial_path, seed=3, trace_recorder=recorder
             )
@@ -347,7 +347,7 @@ def test_main_starts_and_closes_the_scheduler_and_names_the_render_mode(monkeypa
     monkeypatch.setattr(data_logger, "ensure_data_dir", lambda: tmp_path)
     monkeypatch.setattr(signal_scheduler, "exit_cleanly_on_sigterm", lambda: None)
     shown: list[str] = []
-    monkeypatch.setattr(main_module, "wait_for_continue_or_exit", lambda _screen, message: shown.append(message) or False)
+    monkeypatch.setattr(main_module, "announce_or_exit", lambda _screen, message, *_a, **_k: shown.append(message) or False)
 
     assert main_module.run() == 0
 

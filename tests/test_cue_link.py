@@ -435,7 +435,7 @@ def test_main_opens_the_cue_link_names_it_on_the_start_screen_and_closes_it(monk
     asked: list[tuple] = []
     monkeypatch.setattr(cue_link_module, "transport_for", lambda *args: asked.append(args) or transport)
     shown: list[str] = []
-    monkeypatch.setattr(main_module, "wait_for_continue_or_exit", lambda _screen, message: shown.append(message) or False)
+    monkeypatch.setattr(main_module, "announce_or_exit", lambda _screen, message, *_a, **_k: shown.append(message) or False)
 
     assert main_module.run() == 0
 
@@ -486,7 +486,7 @@ def test_main_says_when_the_esp32_does_not_confirm_the_pattern(monkeypatch, tmp_
     transport = FakeTransport(reply=None)  # old firmware: no answer
     monkeypatch.setattr(cue_link_module, "transport_for", lambda *args: transport)
     shown: list[str] = []
-    monkeypatch.setattr(main_module, "wait_for_continue_or_exit", lambda _screen, message: shown.append(message) or False)
+    monkeypatch.setattr(main_module, "announce_or_exit", lambda _screen, message, *_a, **_k: shown.append(message) or False)
 
     assert main_module.run() == 0
 

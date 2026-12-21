@@ -6,6 +6,7 @@ import math
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from typing import Literal
 
@@ -90,7 +91,10 @@ class SystemVoice:
     def backend(self) -> str | None:
         return self._backend
 
-    def speak(self, message: str, *, wait: bool = False) -> bool:
+    def speak(self, message: str, *, wait: bool = False, while_waiting=None) -> bool:
+        """Say ``message``; with ``wait``, return once it is said. ``while_waiting`` (with ``wait``) is called about
+        every 20 ms meanwhile: the session passes pygame's event pump, so its window keeps answering Windows (a
+        window that does not for 5 s is marked "Not Responding" and stops being redrawn)."""
         if self._command is None:
             return False
         if self._process is not None:
@@ -112,7 +116,26 @@ class SystemVoice:
             else 0
         )
         try:
-            if wait:
+            if wait and while_waiting is not None:
+                process = subprocess.Popen(
+                    command,
+                    stdin=subprocess.PIPE if input_bytes is not None else None,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=creationflags,
+                )
+                if input_bytes is not None:
+                    assert process.stdin is not None
+                    process.stdin.write(input_bytes)
+                    process.stdin.close()
+                while process.poll() is None:
+                    while_waiting()
+                    time.sleep(0.02)
+                self._process = None
+                if process.returncode != 0:
+                    self._disable(f"TTS process exited with code {process.returncode}")
+                    return False
+            elif wait:
                 completed = subprocess.run(
                     command,
                     check=False,
@@ -152,7 +175,7 @@ class SystemVoice:
                 pass
         self._process = None
 
-    def speak_now(self, message: str) -> bool:
+    def speak_now(self, message: str, while_waiting=None) -> bool:
         """Interrupt any running utterance and speak ``message`` to completion.
 
         Used for the practice correct/incorrect feedback: the participant is
@@ -161,7 +184,7 @@ class SystemVoice:
         playing when the answer key was pressed.
         """
         self.interrupt()
-        return self.speak(message, wait=True)
+        return self.speak(message, wait=True, while_waiting=while_waiting)
 
     def _disable(self, reason: str) -> None:
         self._command = None

@@ -25,12 +25,16 @@ from . import calibration as calibration_module
 from . import constant_stimuli, data_logger
 from .config import ExperimentConfig, config_to_dict, load_experiment_config, write_config_snapshot
 from .constant_stimuli import TrialSpec, practice_passed, practice_required_correct, resolve_seed
-from .input_keys import is_continue_key, is_exit_key
+from .input_keys import OPERATOR_PAUSE, is_continue_key, is_exit_key, is_pause_key
 
 if TYPE_CHECKING:
     from .force_session import ForceSession
     from .trace_recorder import AsyncTraceRecorder
 
+# No key is pressed between START and the end of the session (Ada, 21 Dec): every step is spoken and goes on by itself.
+START_COUNTDOWN_S = 5.0  # the ready screen counts down, then the session begins
+AFTER_SPEECH_S = 1.5  # a sentence that starts a block, then this much quiet before the first trial's pips
+REPEAT_PRACTICE_PAUSE_S = 2.0
 CUE_CONNECT_WAIT_S = 15.0  # how long the start waits for the Haptuator's ESP32 before showing the ready screen
 
 
@@ -94,21 +98,81 @@ def run_dry_run(cfg: ExperimentConfig) -> int:
     return 0
 
 
-def wait_for_continue_or_exit(screen, message: str) -> bool:
+def pump_events() -> None:
+    """Keep the window answering Windows while something waits (speech); key presses stay queued for later."""
+    import pygame
+
+    pygame.event.pump()
+
+
+def announce_or_exit(
+    screen, message: str, seconds: float = 0.0, hint: str | None = None, beep: bool = False
+) -> bool:
+    """Show ``message`` on the operator's screen for ``seconds`` (counted down there), then go on by itself.
+
+    Nobody presses anything: the participant cannot see the screen. ESC (or closing the window) stops the session
+    and returns False; P asks for a pause before the next trial, as during a trial. With ``beep`` each second
+    counted down is a dit (audio_cues.play_countdown_cue), as in the hands-off step.
+    """
+    import pygame
+
+    from . import audio_cues, display
+
+    end = time.perf_counter() + seconds
+    shown = None
+    while True:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and is_exit_key(event.key, pygame)):
+                return False
+            if event.type == pygame.KEYDOWN and is_pause_key(event.key, pygame):
+                OPERATOR_PAUSE.toggle()
+        left = math.ceil(end - time.perf_counter())
+        if left != shown:
+            note = f"{hint}  " if hint else ""
+            display.draw_break(screen, message, hint=f"{note}Continues by itself in {left} s." if left > 0 else hint)
+            if beep and left > 0:
+                audio_cues.play_countdown_cue()
+            shown = left
+        if left <= 0:
+            return True
+        pygame.time.wait(10)
+
+
+def wait_for_resume(screen, message: str) -> bool:
+    """The operator's pause: held until P (or Space/Enter) again; ESC stops the session (False)."""
     import pygame
 
     from . import display
 
-    display.draw_break(screen, message)
+    display.draw_break(screen, message, hint="P: continue.  ESC: stop the session.")
     while True:
         for event in pygame.event.get():
-            if event.type == pygame.QUIT:
+            if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and is_exit_key(event.key, pygame)):
                 return False
-            if event.type == pygame.KEYDOWN:
-                if is_exit_key(event.key, pygame):
-                    return False
-                if is_continue_key(event.key, pygame):
-                    return True
+            if event.type == pygame.KEYDOWN and (
+                is_pause_key(event.key, pygame) or is_continue_key(event.key, pygame)
+            ):
+                return True
+        pygame.time.wait(10)
+
+
+def pause_if_asked(screen, say, done: str) -> bool:
+    """Between trials: if the operator pressed P, say BREAK_SPEECH, hold until P again, say BREAK_END_SPEECH."""
+    if not OPERATOR_PAUSE.requested:
+        return True
+    return take_break(screen, say, f"Paused by the operator. {done}")
+
+
+def take_break(screen, say, message: str) -> bool:
+    OPERATOR_PAUSE.requested = False
+    if say is not None:
+        say(BREAK_SPEECH)
+    if not wait_for_resume(screen, message):
+        return False
+    OPERATOR_PAUSE.requested = False  # a P pressed to resume is not a new request
+    if say is not None:
+        say(BREAK_END_SPEECH)
+    return announce_or_exit(screen, "Continuing ...", AFTER_SPEECH_S)
 
 
 # Spoken to the participant, who is blindfolded (or blind) and is not spoken to by the operator during a session.
@@ -118,6 +182,7 @@ PRACTICE_START_SPEECH = "Practice begins."
 PRACTICE_START_FEEDBACK_SPEECH = "Practice begins. After each answer you will hear whether it was correct."
 MAIN_START_SPEECH = "Practice is over. The main part begins. There is no feedback from now on."
 MAIN_START_FEEDBACK_SPEECH = "Practice is over. The main part begins."
+PRACTICE_REPEAT_SPEECH = "The practice block will be repeated."
 BREAK_SPEECH = "Short break."
 BREAK_END_SPEECH = "We continue."
 SESSION_END_SPEECH = "The session is complete. Thank you."
@@ -135,7 +200,7 @@ def hands_off_step(screen, force: ForceSession, block: str, speak: Callable[[str
     """
     import pygame
 
-    from . import display
+    from . import audio_cues, display
 
     if speak is not None:
         display.draw_break(screen, "Hands off the screen", hint="Zeroing the force sensor.")
@@ -150,6 +215,7 @@ def hands_off_step(screen, force: ForceSession, block: str, speak: Callable[[str
         left = math.ceil(end - now)
         if left != shown:
             display.draw_break(screen, f"Hands off the screen: {left}", hint="Zeroing the force sensor.")
+            audio_cues.play_countdown_cue()  # dit, dit, dit: the participant cannot see the count (Ada, 21 Dec)
             shown = left
         pygame.time.wait(10)
     force.add_hands_off(block, start, now)
@@ -166,7 +232,7 @@ def session_voice() -> Callable[[str], object] | None:
     if not voice.available:
         print("WARNING: no system voice; the participant hears no spoken sentences (shown on screen only).")
         return None
-    return lambda message: voice.speak(message, wait=True)
+    return lambda message: voice.speak(message, wait=True, while_waiting=pump_events)
 
 
 def start_force_sensor(screen, force: ForceSession) -> bool:
@@ -318,20 +384,24 @@ def run_constant_stimuli(
             if voice_ok and cfg.practice_voice_feedback
             else None
         )
-        feedback_speaker = voice.speak_now if voice_ok and cfg.practice_spoken_feedback else None
+        feedback_speaker = (
+            (lambda message: voice.speak_now(message, while_waiting=pump_events))
+            if voice_ok and cfg.practice_spoken_feedback
+            else None
+        )
         required = practice_required_correct(cfg.n_practice_trials, cfg.practice_pass_fraction)
         try:
-            if not wait_for_continue_or_exit(
-                screen,
-                f"Practice trials (feedback on). Pass mark {required}/{cfg.n_practice_trials}.",
-            ):
+            practice_title = f"Practice trials (feedback on). Pass mark {required}/{cfg.n_practice_trials}."
+            if not announce_or_exit(screen, practice_title):
                 return False
             if force is not None and not hands_off_step(screen, force, "practice", say):
                 return False
             if say is not None:
                 say(PRACTICE_START_FEEDBACK_SPEECH if feedback_speaker is not None else PRACTICE_START_SPEECH)
             if voice_ok and cfg.practice_voice_feedback:
-                voice.speak(PRACTICE_INSTRUCTION, wait=True)
+                voice.speak(PRACTICE_INSTRUCTION, wait=True, while_waiting=pump_events)
+            if not announce_or_exit(screen, practice_title, AFTER_SPEECH_S):
+                return False
 
             practice_round = 0
             while True:
@@ -346,6 +416,8 @@ def run_constant_stimuli(
                 while practice_pending or practice_deferred:
                     if not practice_pending:
                         practice_pending = constant_stimuli.take_retry_round(practice_deferred, rng)
+                    if not pause_if_asked(screen, say, f"Practice round {practice_round}, {shown} trials shown."):
+                        return False
                     scheduled = practice_pending.pop(0)
                     scheduled.attempts += 1
                     shown += 1
@@ -408,23 +480,27 @@ def run_constant_stimuli(
                 # shuffled. There is no cap on rounds by design (the
                 # supervisor can always end the session with Escape).
                 if voice_ok:
-                    voice.speak_now("The practice block will be repeated.")
-                if not wait_for_continue_or_exit(
+                    voice.speak_now(PRACTICE_REPEAT_SPEECH, while_waiting=pump_events)
+                if not announce_or_exit(
                     screen,
                     f"Practice round {practice_round}: {n_correct}/{cfg.n_practice_trials} correct, "
                     f"below the pass mark of {required}. Repeating practice.",
+                    REPEAT_PRACTICE_PAUSE_S,
                 ):
                     return False
         finally:
             if voice is not None:
                 voice.close()
 
-    if not wait_for_continue_or_exit(screen, "Main block. No feedback unless configured."):
+    main_title = "Main block. No feedback unless configured."
+    if not announce_or_exit(screen, main_title):
         return False
     if force is not None and not hands_off_step(screen, force, "main", say):
         return False
     if say is not None:
         say(MAIN_START_FEEDBACK_SPEECH if cfg.feedback else MAIN_START_SPEECH)
+    if not announce_or_exit(screen, main_title, AFTER_SPEECH_S):
+        return False
 
     pending_trials = constant_stimuli.build_schedule(cfg, seed)
     total_trials = len(pending_trials)
@@ -439,6 +515,8 @@ def run_constant_stimuli(
             # screen: from the participant's side this is just the next trial,
             # so retries are not flagged as retries.
             pending_trials = constant_stimuli.take_retry_round(deferred_trials, rng)
+        if not pause_if_asked(screen, say, f"{completed_trials}/{total_trials} trials done."):
+            return False
         scheduled = pending_trials.pop(0)
         scheduled.attempts += 1
         spec = scheduled.spec
@@ -511,15 +589,9 @@ def run_constant_stimuli(
             and completed_trials % cfg.break_every_n_trials == 0
             and completed_trials < total_trials
         ):
-            if say is not None:
-                say(BREAK_SPEECH)
-            if not wait_for_continue_or_exit(
-                screen,
-                f"Break. {completed_trials}/{total_trials} trials done.",
-            ):
+            # A planned break: like the operator's pause, it ends when the operator presses P.
+            if not take_break(screen, say, f"Break. {completed_trials}/{total_trials} trials done."):
                 return False
-            if say is not None:
-                say(BREAK_END_SPEECH)
 
     print(f"constant_stimuli complete: {completed_trials} answered, {exhausted_trials} exhausted")
     return True
@@ -652,10 +724,15 @@ def run() -> int:
         if force is not None and not start_force_sensor(screen, force):
             stopped()
             return 1
-        if not wait_for_continue_or_exit(
+        # The operator's last look before it starts by itself: what is connected, and ESC to stop instead.
+        OPERATOR_PAUSE.requested = False
+        if not announce_or_exit(
             screen,
             f"Ready to begin ({cfg.mode}, render: {RENDER_MODE}). "
             f"Base height {cfg.base_height_mm:g} mm, width {cfg.bar_width_mm:g} mm.{ea_status}{cue_status}",
+            START_COUNTDOWN_S,
+            hint="ESC: stop.  P: pause before the next trial.",
+            beep=True,  # five dits: the participant hears the session about to begin (Ada, 21 Dec)
         ):
             return 0
 
