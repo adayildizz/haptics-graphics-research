@@ -594,6 +594,15 @@ def run() -> int:
         force = ForceSession(cfg, trace_recorder, force_file_path(trace_path.parent, session_id))
 
     instrument = stimulus.connect_hardware(cfg)
+    # Without the generator the session still runs, but nothing switches the EA signal: if the generator's output was
+    # left on, the friction is the same everywhere and the bars cannot be felt (Ada, 21 Dec). Say so where it is seen.
+    if instrument is None:
+        ea_status = "\nEA: signal generator NOT CONNECTED - no bars to feel! Check its LAN cable, then restart."
+        print("WARNING: signal generator not connected: this session has NO electroadhesion control.")
+    else:
+        ea_status = "\nEA: signal generator connected."
+    snapshot_extra["signal_generator_connected"] = instrument is not None
+    write_config_snapshot(cfg, config_snapshot_path, extra=snapshot_extra)
     # From here until close() below, the scheduler thread is the only thing that switches the output.
     signal = SignalScheduler(stimulus.device_for(instrument), watchdog_s=cfg.signal_watchdog_ms / 1000.0).start()
     exit_cleanly_on_sigterm()
@@ -644,7 +653,7 @@ def run() -> int:
         if not wait_for_continue_or_exit(
             screen,
             f"Ready to begin ({cfg.mode}, render: {RENDER_MODE}). "
-            f"Base height {cfg.base_height_mm:g} mm, width {cfg.bar_width_mm:g} mm.{cue_status}",
+            f"Base height {cfg.base_height_mm:g} mm, width {cfg.bar_width_mm:g} mm.{ea_status}{cue_status}",
         ):
             return 0
 
