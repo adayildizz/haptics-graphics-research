@@ -14,21 +14,27 @@ from .config import SCREEN_HEIGHT, SCREEN_WIDTH, USE_FULLSCREEN
 
 Color = tuple[int, int, int]
 
-BACKGROUND: Color = (18, 20, 24)
-PANEL: Color = (32, 36, 44)
-PANEL_ACTIVE: Color = (42, 50, 62)
-DIVIDER: Color = (110, 116, 128)
-BAR_REF: Color = (66, 153, 225)
-BAR_COMPARISON: Color = (72, 187, 120)
+# "Soft dark" look (Ada, 21 Dec, option A): calm in a dark lab, readable for the operator.
+BACKGROUND: Color = (22, 25, 31)
+PANEL: Color = (30, 34, 42)  # the touch surface
+PANEL_ACTIVE: Color = (36, 41, 51)  # its half under the finger (visible mode)
+PANEL_EDGE: Color = (70, 78, 92)
+DIVIDER: Color = (52, 58, 70)
+BAR_REF: Color = (96, 165, 230)
+BAR_COMPARISON: Color = (92, 196, 140)
 BAR_OUTLINE: Color = (230, 235, 240)
-TEXT: Color = (238, 242, 247)
-MUTED: Color = (172, 180, 192)
-HAPTIC_BORDER: Color = (245, 166, 35)
-FEEDBACK_CORRECT: Color = (72, 187, 120)
-FEEDBACK_INCORRECT: Color = (220, 90, 90)
-TOUCH_POINT: Color = (255, 0, 0)
-TOUCH_GUIDE_BG: Color = (0, 0, 0)
-TOUCH_GUIDE_STRIPE: Color = (255, 255, 255)
+TEXT: Color = (236, 240, 246)
+MUTED: Color = (140, 150, 166)
+CHIP: Color = (40, 46, 58)  # behind the key labels and the timer
+CHIP_ALERT: Color = (150, 52, 52)  # the timer's last seconds
+HAPTIC_BORDER: Color = PANEL_EDGE
+FEEDBACK_CORRECT: Color = (92, 196, 140)
+FEEDBACK_INCORRECT: Color = (228, 100, 100)
+TOUCH_POINT: Color = (255, 120, 80)
+TOUCH_GUIDE_BG: Color = BACKGROUND
+TOUCH_GUIDE_STRIPE: Color = (206, 214, 226)  # the touchable columns in blind test mode
+CORNER_PX = 18  # the touch surface's rounded corners
+COLUMN_CORNER_PX = 10
 
 
 @dataclass(frozen=True)
@@ -109,6 +115,22 @@ def make_trial_layout(
     )
 
 
+def short_key_label(label: str) -> str:
+    """ "LEFT ARROW / NUMPAD 4" -> "← / 4": the key labels on the trial screen, from input_keys."""
+    return label.replace("LEFT ARROW", "←").replace("RIGHT ARROW", "→").replace("NUMPAD ", "")
+
+
+def format_time_left(remaining_time_s: float) -> str:
+    seconds = countdown_seconds(remaining_time_s)
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def _chip(screen: pygame.Surface, text: pygame.Surface, center: tuple[int, int], color: Color, pad=(24, 12)) -> None:
+    rect = text.get_rect(center=center)
+    pygame.draw.rect(screen, color, rect.inflate(2 * pad[0], 2 * pad[1]), border_radius=rect.height)
+    screen.blit(text, rect)
+
+
 def draw_trial(
     screen: pygame.Surface,
     layout: TrialLayout,
@@ -122,59 +144,61 @@ def draw_trial(
     total_trials: int | None = None,
 ) -> None:
     width, height = screen.get_size()
+    area = layout.haptic_area
+    screen.fill(BACKGROUND)
+    pygame.draw.rect(screen, PANEL, area, border_radius=CORNER_PX)
 
     if blind_test_mode:
-        # The touchable columns are shown as full-height white stripes (so
-        # finding them isn't a blind fumble), but the height bars themselves
-        # are never drawn -- height is the thing being tested, so it must be
-        # judged by touch alone, not read off the screen.
-        screen.fill(TOUCH_GUIDE_BG)
+        # The touchable columns are shown as full-height stripes (so finding them isn't a blind fumble), but the
+        # height bars themselves are never drawn -- height is the thing being tested, so it must be judged by touch
+        # alone, not read off the screen.
         for bar in (layout.left_bar, layout.right_bar):
-            stripe = pygame.Rect(bar.left, layout.haptic_area.top, bar.width, layout.haptic_area.height)
-            pygame.draw.rect(screen, TOUCH_GUIDE_STRIPE, stripe)
+            stripe = pygame.Rect(bar.left, area.top, bar.width, area.height)
+            pygame.draw.rect(screen, TOUCH_GUIDE_STRIPE, stripe, border_radius=COLUMN_CORNER_PX)
     else:
-        screen.fill(BACKGROUND)
-        left_panel = pygame.Rect(0, 84, width // 2, height - 164)
-        right_panel = pygame.Rect(width // 2, 84, width // 2, height - 164)
-        pygame.draw.rect(screen, PANEL_ACTIVE if active_side == "left" else PANEL, left_panel)
-        pygame.draw.rect(screen, PANEL_ACTIVE if active_side == "right" else PANEL, right_panel)
-        pygame.draw.line(screen, DIVIDER, (width // 2, 72), (width // 2, height - 60), 2)
+        if active_side in ("left", "right"):
+            half = pygame.Rect(area.left, area.top, area.width // 2, area.height)
+            outer = "left"
+            if active_side == "right":
+                half.left, outer = area.centerx, "right"
+            corners = {f"border_top_{outer}_radius": CORNER_PX, f"border_bottom_{outer}_radius": CORNER_PX}
+            pygame.draw.rect(screen, PANEL_ACTIVE, half, **corners)
+        pygame.draw.line(screen, DIVIDER, (area.centerx, area.top + 12), (area.centerx, area.bottom - 12), 2)
+        for bar, comparison in ((layout.left_bar, layout.left_is_comparison), (layout.right_bar, not layout.left_is_comparison)):
+            color = BAR_COMPARISON if comparison else BAR_REF
+            pygame.draw.rect(screen, color, bar, border_top_left_radius=COLUMN_CORNER_PX, border_top_right_radius=COLUMN_CORNER_PX)
+    pygame.draw.rect(screen, PANEL_EDGE, area, 2, border_radius=CORNER_PX)
 
-    title_font = pygame.font.SysFont("Arial", 30, bold=True)
-    label_font = pygame.font.SysFont("Arial", 24, bold=True)
-    body_font = pygame.font.SysFont("Arial", 20)
+    title_font = pygame.font.SysFont("Arial", 40, bold=True)
+    chip_font = pygame.font.SysFont("Arial", 30, bold=True)
+    body_font = pygame.font.SysFont("Arial", 24)
+    header_y = max(24, area.top // 2)
 
     title = title_font.render("Which bar is taller?", True, TEXT)
-    screen.blit(title, title.get_rect(center=(width // 2, 34)))
-
-    if remaining_time_s is not None:
-        seconds_left = countdown_seconds(remaining_time_s)
-        timer_color = FEEDBACK_INCORRECT if seconds_left <= 5 else TEXT
-        timer = label_font.render(f"TIME {seconds_left:02d}", True, timer_color)
-        screen.blit(timer, timer.get_rect(midright=(width - 24, 34)))
+    screen.blit(title, title.get_rect(center=(width // 2, header_y)))
 
     counter = trial_counter_text(is_practice, trial_index, total_trials)
-    info = body_font.render(f"Width {bar_width_mm:g} mm    {counter}", True, MUTED)
-    screen.blit(info, info.get_rect(center=(width // 2, 68)))
+    info = body_font.render(f"{counter}   ·   bar {bar_width_mm:g} mm", True, MUTED)
+    screen.blit(info, info.get_rect(midleft=(30, header_y)))
 
-    pygame.draw.rect(screen, HAPTIC_BORDER, layout.haptic_area, 3)
+    if remaining_time_s is not None:
+        alert = countdown_seconds(remaining_time_s) <= 5
+        timer = chip_font.render(format_time_left(remaining_time_s), True, TEXT)
+        _chip(screen, timer, (width - 30 - timer.get_width() // 2 - 24, header_y), CHIP_ALERT if alert else CHIP)
 
-    if not blind_test_mode:
-        pygame.draw.rect(screen, BAR_COMPARISON if layout.left_is_comparison else BAR_REF, layout.left_bar)
-        pygame.draw.rect(screen, BAR_COMPARISON if not layout.left_is_comparison else BAR_REF, layout.right_bar)
-        pygame.draw.rect(screen, BAR_OUTLINE, layout.left_bar, 2)
-        pygame.draw.rect(screen, BAR_OUTLINE, layout.right_bar, 2)
+    keys_y = area.bottom + (height - area.bottom) // 3
+    for cx, text in (
+        (width // 4, f"\u25c4  LEFT   {short_key_label(LEFT_LABEL)}"),
+        (width * 3 // 4, f"RIGHT   {short_key_label(RIGHT_LABEL)}  \u25ba"),
+    ):
+        _chip(screen, chip_font.render(text, True, TEXT), (cx, keys_y), CHIP)
 
-    left_label = label_font.render(f"LEFT  ({LEFT_LABEL})", True, TEXT)
-    right_label = label_font.render(f"RIGHT  ({RIGHT_LABEL})", True, TEXT)
-    screen.blit(left_label, left_label.get_rect(center=(width // 4, height - 105)))
-    screen.blit(right_label, right_label.get_rect(center=(width * 3 // 4, height - 105)))
-
-    hint = body_font.render(f"Explore both sides, then answer. {EXIT_LABEL} exits safely.", True, MUTED)
-    screen.blit(hint, hint.get_rect(center=(width // 2, height - 34)))
+    hint = body_font.render(f"Explore both sides, then answer.   {EXIT_LABEL} exits safely.", True, MUTED)
+    screen.blit(hint, hint.get_rect(center=(width // 2, height - max(24, (height - area.bottom) // 5))))
 
     if touch_pos is not None:
-        pygame.draw.circle(screen, TOUCH_POINT, touch_pos, 10)
+        pygame.draw.circle(screen, TOUCH_POINT, touch_pos, 14, 4)
+        pygame.draw.circle(screen, TOUCH_POINT, touch_pos, 4)
 
 
 def draw_feedback(screen: pygame.Surface, correct: bool) -> None:
