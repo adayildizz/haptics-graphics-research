@@ -228,8 +228,9 @@ FIELD_HELP: dict[str, str] = {
     "guidance_dead_zone_mm": "İki çubuğun arasındaki boşluğun ortasında 'en yakın çubuk' yer değiştirir; bu kadar "
     "yakınında çekiş verilmez, yön sağa sola gidip gelmesin diye (±5 mm).",
     "guidance_min_interval_ms": "İki çekiş arasındaki en kısa süre (diğer koddaki gibi 1200 ms).",
-    "guidance_preset": "Arkadaşının yönlendirme kodundaki 9 hazır dalga: 0 = 50 Hz basamak-rampa; 1-4 = 75 Hz + 0,4 "
-    "ikinci harmonik; 5-8 = 100 Hz + 1,5 ikinci harmonik (her grupta faz 0/45/90/135°). Hepsi aynı 0,20 Vrms.",
+    "guidance_preset": "9 hazır çekiş dizisi (hepsi kısa çekişler, aralarında sessizlik): 0 referans (50 Hz, 0,20 V); "
+    "1 iki kat güç; 2 40 Hz; 3 30 Hz; 4 keskin basamak; 5 hızlı 5 çekiş; 6 uzun 2 çekiş; 7 75 Hz + harmonik; "
+    "8 üç kat güç (tavan).",
     "guidance_flip": "Bileklikte çekiş ters yönde hissediliyorsa işaretle: GUIDE_LEFT ile GUIDE_RIGHT yer değiştirir.",
     "masking_noise_trials_only": "Açık (varsayılan): gürültü sadece katılımcı çubukları keşfederken, yani "
     "denemenin başından cevaba kadar çalar; sesli cümleler, geri bildirim ve geçişler gürültüsüz duyulur. "

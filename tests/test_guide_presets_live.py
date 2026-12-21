@@ -70,3 +70,10 @@ def _timeout():
     from experiment.trial import TrialTimeout
 
     return TrialTimeout(elapsed_s=30.0)
+
+
+def test_every_preset_has_a_name_and_a_length_for_the_stop():
+    from experiment.config import GUIDANCE_PRESET_MS, GUIDANCE_PRESET_NAMES, GUIDANCE_PRESETS
+
+    assert len(GUIDANCE_PRESET_NAMES) == len(GUIDANCE_PRESET_MS) == GUIDANCE_PRESETS
+    assert all(300 <= ms <= 450 for ms in GUIDANCE_PRESET_MS)  # every pull is a train of tugs, not 240 ms of buzz

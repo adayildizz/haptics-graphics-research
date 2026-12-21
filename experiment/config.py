@@ -22,12 +22,21 @@ PEAK_VOLTAGE = 4.0            # Vpp, before external amplification
 MIN_VOLTAGE = 0.0             # V when the electroadhesion signal is off
 DISABLE_OUTPUT_WHEN_OFF = True
 GUIDANCE_PRESETS = 9  # firmware/esp32_cue: GUIDE_PRESETS
-# Short names of the presets, for the launcher and the operator's screen.
+# The presets (firmware GUIDE[], 21 Dec: every pull a train of tugs, made to feel clearly left or right): short names
+# for the launcher and the operator's screen, and each pull's total length (tugs and gaps), which is how long a
+# GUIDE_STOP can still end it.
 GUIDANCE_PRESET_NAMES = (
-    "50 Hz rampa",
-    "75 Hz +0,4·2f 0°", "75 Hz +0,4·2f 45°", "75 Hz +0,4·2f 90°", "75 Hz +0,4·2f 135°",
-    "100 Hz +1,5·2f 0°", "100 Hz +1,5·2f 45°", "100 Hz +1,5·2f 90°", "100 Hz +1,5·2f 135°",
-)  # fmt: skip
+    "50 Hz, 0,20 V, 3 çekiş (referans)",
+    "50 Hz, 2× güç, 3 çekiş",
+    "40 Hz, 2× güç, 3 çekiş",
+    "30 Hz, 2× güç, 3 çekiş",
+    "50 Hz keskin basamak, 2× güç",
+    "40 Hz, 2× güç, 5 hızlı çekiş",
+    "40 Hz, 2× güç, 2 uzun çekiş",
+    "75 Hz + harmonik 90°, 2× güç",
+    "50 Hz, 3× güç, 3 çekiş (tavan)",
+)
+GUIDANCE_PRESET_MS = (340, 340, 325, 400, 340, 410, 380, 340, 340)
 OFFSET_V = 0
 WAVE_SQUARE = "SQU"
 VISA_ADDRESS = "TCPIP0::169.254.2.20::inst0::INSTR"

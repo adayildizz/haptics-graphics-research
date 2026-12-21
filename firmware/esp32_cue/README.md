@@ -242,23 +242,31 @@ Disconnect the phone afterwards: the ESP32 takes one Bluetooth connection at a t
 
 ## Guidance pull (hybrid-guidance)
 
-`GUIDE_LEFT` and `GUIDE_RIGHT` play the lab's guidance sketch's pull on the same Haptuator for 240 ms;
-`GUIDE_LEFT` with sign −1, `GUIDE_RIGHT` with +1, as that sketch's `L` and `R`. The waveform is one of that
-sketch's nine presets (its 21 Dec version, where a digit 0–8 chose it), chosen here by the PC with
-`GUIDE_PRESET <n>` (`guidance_preset` in the design file, 1 by default as in the sketch):
+`GUIDE_LEFT` and `GUIDE_RIGHT` play a pull on the same Haptuator: a train of short tugs of an asymmetric wave,
+`GUIDE_LEFT` with sign −1, `GUIDE_RIGHT` with +1, as the lab guidance sketch's `L` and `R`. The pull was not felt
+clearly enough to the left or right (Ada, 21 Dec), so the nine presets vary what most likely makes the direction
+felt — level, frequency, sharpness of the asymmetry, and rhythm — and every one is a train of tugs, not one
+continuous buzz. The PC chooses one with `GUIDE_PRESET <n>` (`guidance_preset` in the design file, 1 by default;
+a pilot can change it live with the keys 0–8):
 
-| Preset | Waveform |
-| --- | --- |
-| 0 | one 50 Hz cycle of a sharp 5 ms step (+0.6) and a slow 15 ms ramp (down to −1.0), mean zero |
-| 1–4 | 75 Hz plus 0.4 × its second harmonic, at phase 0°, 45°, 90°, 135° |
-| 5–8 | 100 Hz plus 1.5 × its second harmonic, at phase 0°, 45°, 90°, 135° |
+| Preset | Wave | Level | Tugs |
+| --- | --- | --- | --- |
+| 0 | 50 Hz ramp (5 ms step to +0.6, 15 ms ramp to −1.0; the lab sketch's) | 0.20 V rms | 3 × 80 ms, 50 ms apart |
+| 1 | 50 Hz ramp | 0.40 V rms | 3 × 80 ms / 50 ms |
+| 2 | 40 Hz ramp | 0.40 | 3 × 75 / 50 |
+| 3 | 30 Hz ramp | 0.40 | 3 × 100 / 50 |
+| 4 | 50 Hz ramp with a sharper step (2.5 ms) | 0.40 | 3 × 80 / 50 |
+| 5 | 40 Hz ramp | 0.40 | 5 × 50 / 40 |
+| 6 | 40 Hz ramp | 0.40 | 2 × 150 / 80 |
+| 7 | 75 Hz + 0.4 × 150 Hz at 90° (the lab sketch's tone preset) | 0.40 | 3 × 80 / 50 |
+| 8 | 50 Hz ramp | 0.60 | 3 × 80 / 50 |
 
-All nine have the same level, and each is rotated to start near zero so a pull starts and ends without a click.
-Only one sketch runs on the ESP32 at a time, so this one carries both the top-edge cue and the guidance; the
-guidance sketch itself is not needed on the board. The level is set for 0.20 V rms across the Haptuator
-with the MAX98357A's GAIN pin floating (9 dB), about 7 % of full scale. The pull is played in 10 ms pieces and
-stops as soon as another message waits, so a top-edge pulse is never held up by more than about 10 ms. The
-PC also sends `GUIDE_STOP` when the finger comes back within the 10 mm threshold before the pull is over, so there
-is never a pull near the bars. The 1.2 s
-cooldown of that sketch is kept on the PC (`guidance_min_interval_ms`). 50 Hz is below the Haptuator's rated
+Each tug is a whole number of cycles and starts on a zero crossing, so it starts and ends without a click; every
+wave has zero mean. 0.60 V rms of the ramp is about 1.1 V peak, well under the Haptuator's 3.0 V; check it once on
+the oscilloscope before using preset 8. Only one sketch runs on the ESP32 at a time, so this one carries both the
+top-edge cue and the guidance; the guidance sketch itself is not needed on the board. The pull is played in 10 ms
+pieces and stops as soon as another message waits, so a top-edge pulse is never held up by more than about 10 ms.
+The PC also sends `GUIDE_STOP` when the finger comes back within the 10 mm threshold before the pull is over, so
+there is never a pull near the bars. The 1.2 s
+cooldown of that sketch is kept on the PC (`guidance_min_interval_ms`). 30–75 Hz is below the Haptuator's rated
 90–1000 Hz: the pull comes from the asymmetry, so check by hand that it is felt, and which way.

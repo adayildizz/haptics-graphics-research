@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import render_logic as rl
 from .calibration import DisplayCalibration
-from .config import ExperimentConfig
+from .config import GUIDANCE_PRESET_MS, ExperimentConfig
 from .cue_link import CueRecord, guide_message, message_for
 from .signal_scheduler import SignalScheduler, WriteRecord
 
@@ -182,6 +182,8 @@ class TrialRenderer:
     def _step_guide(self, now_s: float, x_mm: float, y_mm: float, finger_down: bool) -> None:
         """Send this frame's guidance pull, if any, or end one that is playing near the bars; log both."""
         sample = rl.Sample(now_s, x_mm, y_mm)
+        if GUIDE_PRESET is not None:  # a pull lasts as long as its preset's train; GUIDE_STOP can end it till then
+            self._guide.pull_s = GUIDANCE_PRESET_MS[GUIDE_PRESET] / 1000.0
         if self._guide.should_stop(sample, finger_down):
             if self._link is not None:
                 self._link.send("GUIDE_STOP", now_s)

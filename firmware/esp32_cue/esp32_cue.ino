@@ -8,12 +8,11 @@
 // one more line, PATTERN (see handlePattern); until one arrives, the ESP32 plays DEFAULT_PATTERN. The pattern values
 // are placeholders until the lab chooses them. The wiring is in README.md.
 //
-// Guidance back to the bars (hybrid-guidance): GUIDE_LEFT and GUIDE_RIGHT play an asymmetric "pull" for 240 ms, felt
-// as a tug one way; the sign gives the direction. The waveform is one of nine presets from the lab's guidance sketch
-// (21 Dec version), chosen with a GUIDE_PRESET line (see handleGuidePreset): 0 is the 50 Hz step-and-ramp, 1-8 are
-// a tone plus its second harmonic (75 Hz with 0.4 of it, or 100 Hz with 1.5) at four phases. Any message that
-// arrives while a pull plays cuts it short, so a top-edge pulse is never held up by one. GUIDE_STOP only does that:
-// the PC sends it when the finger is back near a bar mid-pull.
+// Guidance back to the bars (hybrid-guidance): GUIDE_LEFT and GUIDE_RIGHT play an asymmetric "pull", a train of
+// short tugs felt one way; the sign gives the direction. The waveform, level and rhythm are one of nine presets
+// (GUIDE below), chosen with a GUIDE_PRESET line (see handleGuidePreset). Any message that arrives while a pull plays
+// cuts it short, so a top-edge pulse is never held up by one. GUIDE_STOP only does that: the PC sends it when the
+// finger is back near a bar mid-pull.
 //
 // Written for the ESP32-C3 Super Mini and the ESP32 Arduino core 3.x. On another board, check the pins and
 // LED_ACTIVE_LOW.
@@ -82,20 +81,40 @@ static constexpr uint32_t MAX_PATTERN_MS = 250;  // what the sample buffer holds
 // oscilloscope (at most 3.0 V) at this amplitude, and raise CUE_AMPLITUDE_MAX on the PC with it.
 static constexpr float AMPLITUDE_MAX = 0.2f;
 
-// The guidance pull, as in the lab's guidance sketch: a table of GUIDE_TABLE_FRAMES (40 ms, a whole number of
-// cycles of 50, 75 and 100 Hz) repeated for GUIDE_MS, at TARGET_VRMS across the Haptuator with the MAX98357A's GAIN
-// pin floating (9 dB). GUIDE_LEFT plays it with sign -1, GUIDE_RIGHT with +1; the PC can swap them.
+// The guidance pull (Ada, 21 Dec: it must feel clearly left or right, and be tugs, not one continuous buzz): a train
+// of short tugs with silence between them. Each preset sets the waveform of one cycle, its frequency and level, and
+// the train's rhythm; GUIDE_LEFT plays it with sign -1, GUIDE_RIGHT with +1 (the PC can swap them). Levels are
+// across the Haptuator with the MAX98357A's GAIN pin floating (9 dB); 0.60 Vrms of the ramp is ~1.1 V peak, well
+// under the Haptuator's 3.0 V. Each tug is a whole number of cycles. experiment/config.py (GUIDANCE_PRESET_*) names
+// the same presets and their total length: change both together.
 static constexpr int GUIDE_PRESETS = 9;
-static constexpr int GUIDE_DEFAULT_PRESET = 1;  // the other sketch's default too
-static constexpr uint32_t GUIDE_TABLE_FRAMES = SAMPLE_RATE_HZ / 25;
-static constexpr uint32_t GUIDE_CYCLE_FRAMES = SAMPLE_RATE_HZ / 50;  // preset 0
-static constexpr uint32_t GUIDE_STEP_FRAMES = GUIDE_CYCLE_FRAMES / 4;
-static constexpr uint32_t GUIDE_MS = 240;
-static constexpr uint32_t GUIDE_FRAMES = SAMPLE_RATE_HZ * GUIDE_MS / 1000;
+static constexpr int GUIDE_DEFAULT_PRESET = 1;
+enum GuideShape : uint8_t { RAMP, TONES };
+struct GuidePreset {
+  GuideShape shape;
+  float hz;        // cycles per second
+  float stepFrac;  // RAMP: the sharp step's share of the cycle (the rest ramps back); 0.25 is the lab sketch's
+  float vrms;      // level across the Haptuator
+  int tugs;        // tugs per pull
+  float tugMs;     // each tug, rounded to whole cycles
+  float gapMs;     // silence between two tugs
+};
+static const GuidePreset GUIDE[GUIDE_PRESETS] = {
+    {RAMP, 50.0f, 0.25f, 0.20f, 3, 80.0f, 50.0f},    // 0: reference, the lab sketch's ramp and level
+    {RAMP, 50.0f, 0.25f, 0.40f, 3, 80.0f, 50.0f},    // 1: twice the level
+    {RAMP, 40.0f, 0.25f, 0.40f, 3, 75.0f, 50.0f},    // 2: lower frequency
+    {RAMP, 30.0f, 0.25f, 0.40f, 3, 100.0f, 50.0f},   // 3: lower still
+    {RAMP, 50.0f, 0.125f, 0.40f, 3, 80.0f, 50.0f},   // 4: sharper step (2.5 ms)
+    {RAMP, 40.0f, 0.25f, 0.40f, 5, 50.0f, 40.0f},    // 5: quick, frequent tugs
+    {RAMP, 40.0f, 0.25f, 0.40f, 2, 150.0f, 80.0f},   // 6: slow, long tugs
+    {TONES, 75.0f, 0.0f, 0.40f, 3, 80.0f, 50.0f},    // 7: 75 Hz + 0.4 x 150 Hz at 90 deg (the lab sketch's), stronger
+    {RAMP, 50.0f, 0.25f, 0.60f, 3, 80.0f, 50.0f},    // 8: three times the level: the ceiling
+};
+static constexpr uint32_t GUIDE_MAX_CYCLE_FRAMES = SAMPLE_RATE_HZ / 30;  // the lowest frequency's cycle
 static constexpr uint32_t GUIDE_CHUNK_FRAMES = SAMPLE_RATE_HZ / 100;  // 10 ms: how often a pull checks for a message
-static constexpr float GUIDE_TARGET_VRMS = 0.20f;
 static constexpr float GUIDE_GAIN_DB = 9.0f;
-static int16_t guideWaves[GUIDE_PRESETS][GUIDE_TABLE_FRAMES];  // all built at start: ~35 kB
+static int16_t guideCycles[GUIDE_PRESETS][GUIDE_MAX_CYCLE_FRAMES];  // one cycle per preset, built at start: ~29 kB
+static uint32_t guideCycleFrames[GUIDE_PRESETS];
 static volatile int guidePreset = GUIDE_DEFAULT_PRESET;
 static int16_t guideChunk[2 * GUIDE_CHUNK_FRAMES];
 
@@ -215,79 +234,92 @@ static size_t buildPattern(const Pattern &p) {
   return frame;
 }
 
-// The PCM RMS that gives GUIDE_TARGET_VRMS across the Haptuator.
-static float guidePcmRms() {
-  const float fullScaleVrms = powf(10.0f, (2.1f + GUIDE_GAIN_DB) / 20.0f);
-  return GUIDE_TARGET_VRMS * 32768.0f / (sqrtf(2.0f) * fullScaleVrms);
-}
-
-// Preset 0: one 50 Hz cycle, a 5 ms step at +0.6 then a 15 ms ramp down to -1.0 (mean zero), twice in the table.
-static void buildGuideRamp(float pcmRms) {
-  const float scale = pcmRms / sqrtf(0.28f);  // 0.28: the shape's mean square
-  const uint32_t offset = GUIDE_CYCLE_FRAMES * 17 / 32;  // start near the zero crossing, as the other sketch does
-  float error = 0.0f;
-  for (uint32_t i = 0; i < GUIDE_CYCLE_FRAMES; i++) {
-    const uint32_t j = (i + offset) % GUIDE_CYCLE_FRAMES;
-    float y = 0.6f;
-    if (j >= GUIDE_STEP_FRAMES) {
-      y -= 1.6f * (j - GUIDE_STEP_FRAMES + 0.5f) / (GUIDE_CYCLE_FRAMES - GUIDE_STEP_FRAMES);
+// One cycle of a preset, its RMS scaled to the preset's level, rotated to start near zero so a tug starts and ends
+// without a click.
+//  RAMP: a sharp step up to h for stepFrac of the cycle, then a linear ramp from h down to -1, with
+//        h = (1 - stepFrac) / (1 + stepFrac) so the mean is zero (h = 0.6 for the lab sketch's 0.25).
+//  TONES: sin(x) + 0.4 sin(2x + 90 deg), the lab sketch's 75 Hz preset with the most asymmetric phase.
+static void buildGuideCycle(int preset) {
+  const GuidePreset &g = GUIDE[preset];
+  const uint32_t n = (uint32_t)lroundf(SAMPLE_RATE_HZ / g.hz);
+  static float y[GUIDE_MAX_CYCLE_FRAMES];
+  float sumSq = 0.0f;
+  for (uint32_t i = 0; i < n; i++) {
+    float v;
+    if (g.shape == RAMP) {
+      const uint32_t stepFrames = (uint32_t)lroundf(n * g.stepFrac);
+      const float h = (1.0f - g.stepFrac) / (1.0f + g.stepFrac);
+      v = i < stepFrames ? h : h - (1.0f + h) * (i - stepFrames + 0.5f) / (n - stepFrames);
+    } else {
+      const float x = 2.0f * (float)PI * i / n;
+      v = sinf(x) + 0.4f * sinf(2.0f * x + (float)PI / 2.0f);
     }
-    const float value = scale * y + error;
-    guideWaves[0][i] = guideWaves[0][i + GUIDE_CYCLE_FRAMES] = (int16_t)lroundf(value);
-    error = value - guideWaves[0][i];
+    y[i] = v;
+    sumSq += v * v;
   }
-}
-
-// Presets 1-8: sin(x) + ratio * sin(2x + phase); 1-4 at 75 Hz with ratio 0.4, 5-8 at 100 Hz with ratio 1.5, phase
-// 0, 45, 90, 135 degrees. Rotated to start where two samples straddle zero, so a pull starts and ends without a click.
-static void buildGuideTones(int preset, float pcmRms) {
-  static float y[GUIDE_TABLE_FRAMES];
-  const float hz = preset <= 4 ? 75.0f : 100.0f;
-  const float ratio = preset <= 4 ? 0.40f : 1.50f;
-  const float phase = ((preset - 1) % 4) * (float)PI / 4.0f;
-  const float scale = pcmRms * sqrtf(2.0f / (1.0f + ratio * ratio));
-  for (uint32_t i = 0; i < GUIDE_TABLE_FRAMES; i++) {
-    const float x = 2.0f * (float)PI * hz * i / SAMPLE_RATE_HZ;
-    y[i] = sinf(x) + ratio * sinf(2.0f * x + phase);
-  }
+  float mean = 0.0f;
+  for (uint32_t i = 0; i < n; i++) mean += y[i];
+  mean /= n;  // ~0 by design; removed exactly so no DC reaches the Haptuator
   uint32_t start = 0;
-  float best = 10.0f;
-  for (uint32_t i = 0; i < GUIDE_TABLE_FRAMES; i++) {
-    const float edge = fabsf(y[i] + y[(i + 1) % GUIDE_TABLE_FRAMES]);
-    if (edge < best) {
+  float best = 1e9f;
+  for (uint32_t i = 0; i < n; i++) {
+    const float edge = fabsf((y[i] - mean) + (y[(i + 1) % n] - mean));
+    if (edge < best && (y[(i + 1) % n] - mean) <= 0.0f) {  // a falling zero crossing: the tug starts on the ramp
       best = edge;
-      start = i + 1;
+      start = (i + 1) % n;
     }
   }
+  const float fullScaleVrms = powf(10.0f, (2.1f + GUIDE_GAIN_DB) / 20.0f);
+  const float pcmRms = g.vrms * 32768.0f / (sqrtf(2.0f) * fullScaleVrms);
+  const float scale = pcmRms / sqrtf(sumSq / n - mean * mean);
   float error = 0.0f;
-  for (uint32_t i = 0; i < GUIDE_TABLE_FRAMES; i++) {
-    const float value = scale * y[(i + start) % GUIDE_TABLE_FRAMES] + error;
-    guideWaves[preset][i] = (int16_t)lroundf(value);
-    error = value - guideWaves[preset][i];
+  for (uint32_t i = 0; i < n; i++) {
+    const float value = scale * (y[(i + start) % n] - mean) + error;
+    guideCycles[preset][i] = (int16_t)lroundf(value);
+    error = value - guideCycles[preset][i];
   }
+  guideCycleFrames[preset] = n;
 }
 
 static void buildGuideWaves() {
-  const float pcmRms = guidePcmRms();
-  buildGuideRamp(pcmRms);
-  for (int preset = 1; preset < GUIDE_PRESETS; preset++) {
-    buildGuideTones(preset, pcmRms);
+  for (int preset = 0; preset < GUIDE_PRESETS; preset++) {
+    buildGuideCycle(preset);
   }
 }
 
-// One pull, in 10 ms chunks; stops as soon as another item waits, so the next cue plays at once.
-static void playGuide(int sign) {
-  const int16_t *wave = guideWaves[guidePreset];
-  for (uint32_t position = 0; position < GUIDE_FRAMES;) {
+// Writes `frames` of the cycle (or silence) in 10 ms chunks; false as soon as another item waits, so the next cue
+// plays at once.
+static bool playGuideFrames(const int16_t *cycle, uint32_t cycleFrames, uint32_t frames, int sign) {
+  for (uint32_t position = 0; position < frames;) {
     uint32_t n = 0;
-    for (; n < GUIDE_CHUNK_FRAMES && position < GUIDE_FRAMES; n++, position++) {
-      const int16_t sample = (int16_t)(sign * wave[position % GUIDE_TABLE_FRAMES]);
+    for (; n < GUIDE_CHUNK_FRAMES && position < frames; n++, position++) {
+      const int16_t sample = cycle == nullptr ? 0 : (int16_t)(sign * cycle[position % cycleFrames]);
       guideChunk[2 * n] = sample;
       guideChunk[2 * n + 1] = sample;
     }
     i2s.write(guideChunk, 2 * sizeof(int16_t) * n);
     if (uxQueueMessagesWaiting(pulses) > 0) {
-      break;
+      return false;
+    }
+  }
+  return true;
+}
+
+// One pull: the preset's train of tugs.
+static void playGuide(int sign) {
+  const int preset = guidePreset;
+  const GuidePreset &g = GUIDE[preset];
+  const uint32_t cycleFrames = guideCycleFrames[preset];
+  long cycles = lroundf(g.tugMs * g.hz / 1000.0f);
+  if (cycles < 1) cycles = 1;
+  const uint32_t tugFrames = (uint32_t)cycles * cycleFrames;
+  const uint32_t gapFrames = (uint32_t)lroundf(g.gapMs * SAMPLE_RATE_HZ / 1000.0f);
+  for (int tug = 0; tug < g.tugs; tug++) {
+    if (tug > 0 && !playGuideFrames(nullptr, 1, gapFrames, sign)) {
+      return;
+    }
+    if (!playGuideFrames(guideCycles[preset], cycleFrames, tugFrames, sign)) {
+      return;
     }
   }
 }
