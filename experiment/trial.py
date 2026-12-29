@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 from typing import TYPE_CHECKING
 
@@ -13,7 +13,7 @@ import pygame
 from . import audio_cues, display, masking_noise
 from .calibration import DisplayCalibration
 from .config import ExperimentConfig
-from .constant_stimuli import TrialSpec
+from .constant_stimuli import TrialSpec, trial_config
 from .input_keys import OPERATOR_PAUSE, is_exit_key, is_pause_key, response_for_key
 from .signal_scheduler import SignalScheduler
 from .trace_store import CursorSample
@@ -155,8 +155,7 @@ def _run_trial(
     is for the operator; the spoken one is the feedback the participant
     actually gets. It is expected to block until the word has been said.
     """
-    if spec.cue_on is not None:  # hybrid session: this trial's own cue setting
-        cfg = replace(cfg, cue_enabled=spec.cue_on, cue_hybrid=False)
+    cfg = trial_config(cfg, spec)  # this trial's condition (mixed), hybrid cue and conflict shift
     comparison_side = "right" if spec.reference_side == "left" else "left"
     left_is_comparison = comparison_side == "left"
     layout = display.make_trial_layout(
@@ -174,8 +173,17 @@ def _run_trial(
         # Every t_us of this attempt counts from trial_start. Storing it on perf_counter lines the attempt up with
         # anything else recorded on that clock during the session, such as the force sensor's samples.
         trace_attempt.set_trial_start(trial_start)
-        if spec.cue_on is not None:
-            trace_attempt.add_event(t_us=0, event_type="cue_condition", payload={"cue_on": spec.cue_on})
+        if spec.cue_on is not None or spec.cue_shift_mm is not None or spec.condition is not None:
+            trace_attempt.add_event(
+                t_us=0,
+                event_type="cue_condition",
+                payload={
+                    "condition": spec.condition,
+                    "cue_on": cfg.cue_enabled,
+                    "ea_on": cfg.ea_enabled,
+                    "cue_shift_mm": spec.cue_shift_mm,
+                },
+            )
     last_pos = pygame.mouse.get_pos()
     # The touch frame reports a finger on the glass as the left mouse button held down.
     contact = bool(pygame.mouse.get_pressed()[0])

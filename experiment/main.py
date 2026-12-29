@@ -24,7 +24,14 @@ from typing import Any, TYPE_CHECKING
 from . import calibration as calibration_module
 from . import constant_stimuli, data_logger
 from .config import ExperimentConfig, config_to_dict, load_experiment_config, write_config_snapshot
-from .constant_stimuli import TrialSpec, practice_passed, practice_required_correct, resolve_seed
+from .constant_stimuli import (
+    TrialSpec,
+    practice_passed,
+    practice_required_correct,
+    resolve_seed,
+    trial_condition,
+    trial_config,
+)
 from .input_keys import OPERATOR_PAUSE, is_continue_key, is_exit_key, is_pause_key
 
 if TYPE_CHECKING:
@@ -274,6 +281,7 @@ def _trial_row(
     finger was doing.
     """
     answered = outcome == "answered"
+    trial_cfg = trial_config(cfg, spec)
     return {
         "session_id": session_id,
         "participant_id": cfg.participant_id,
@@ -292,10 +300,12 @@ def _trial_row(
         "is_catch": int(spec.is_catch),
         "is_practice": int(spec.is_practice),
         "practice_round": practice_round,
-        # 1/0: the top-edge cue was on/off in this trial; set from the session in ea/cue, per trial in hybrid.
-        "cue_on": int(cfg.cue_enabled if spec.cue_on is None else spec.cue_on),
-        # 1/0: the distance vibration was on/off (the whole session: the launcher's checkbox).
-        "distance_vibration": int(cfg.distance_vibration),
+        # The trial's condition (E, V, EV, EVC; Ada, 29 Dec) and what it switched on: the top-edge cue (1/0), the
+        # electrovibration (1/0), and in EVC the reference box's shift (mm, + up; empty otherwise).
+        "condition": trial_condition(cfg, spec),
+        "cue_on": int(trial_cfg.cue_enabled),
+        "cue_shift_mm": "" if spec.cue_shift_mm is None else f"{spec.cue_shift_mm:g}",
+        "ea_on": int(trial_cfg.ea_enabled),
         "response_time_s": f"{(result.response_time_s if answered else result.elapsed_s):.4f}",
         "passes": result.passes,
     }
@@ -351,6 +361,7 @@ def run_constant_stimuli(
     trace_recorder: AsyncTraceRecorder | None = None,
     force: ForceSession | None = None,
     say: Callable[[str], object] | None = None,
+    data_dir: Path = data_logger.DATA_DIR,
 ) -> bool:
     """The practice block, then the main block. True if the main block ran to its end, False if it was left early.
 
@@ -366,7 +377,7 @@ def run_constant_stimuli(
 
     rng = random.Random(seed)
 
-    if cfg.n_practice_trials > 0:
+    if cfg.n_practice_trials > 0 and not cfg.resume_session:  # a resumed session had its practice already
         from .speed_coach import PRACTICE_INSTRUCTION, PracticeSpeedCoach, SystemVoice
 
         # One system voice serves both jobs in practice: the speed coach
@@ -507,6 +518,16 @@ def run_constant_stimuli(
     deferred_trials: list[constant_stimuli.ScheduledTrial] = []
     completed_trials = 0
     exhausted_trials = 0
+    if cfg.resume_session:
+        # Go on where the earlier part(s) stopped (resume.py): same schedule, without the trials already done.
+        from . import resume
+
+        done = resume.done_rows(resume.chain(data_dir, cfg.resume_session))
+        pending_trials = resume.remaining(cfg, seed, done)
+        previously_exhausted = sum(row.get("outcome") == "exhausted" for row in done)
+        completed_trials = len(done) - previously_exhausted
+        total_trials -= previously_exhausted
+        print(f"resuming {cfg.resume_session}: {len(done)} trials done, {len(pending_trials)} to go")
     attempt_counts: dict[int, int] = {}
     while pending_trials or deferred_trials:
         if not pending_trials:
@@ -686,7 +707,7 @@ def run() -> int:
     )
     cue_link = None
     cue_status = ""
-    if cfg.uses_esp32:  # the top-edge cue, the distance vibration, or both: one link to the ESP32
+    if cfg.uses_esp32:  # the top-edge cue: one link to the ESP32
         from .cue_link import CueLink, CuePattern, describe, transport_for
 
         where = describe(cfg.cue_connection, cfg.cue_port, cfg.cue_device_name)
@@ -706,8 +727,6 @@ def run() -> int:
             print(f"Haptuator cue: connected over {where}. Pattern {pattern.long()}: {status.explanation()}.")
             if not status.confirmed:
                 print(f"WARNING: the Haptuator cue pattern is not confirmed ({pattern.line}).")
-            if cfg.distance_vibration:
-                cue_status += f"\nDistance vibration: on (full from {cfg.distance_full_mm:g} mm)."
         else:
             cue_status = f"\nCue: NOT connected! Pattern {pattern.short()} is sent when it connects."
             print(f"WARNING: Haptuator cue not connected ({cue_link.last_error or 'timed out'}); still trying.")

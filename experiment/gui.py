@@ -133,8 +133,6 @@ FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
         ("cue_gap_ms", "Darbeler arası boşluk (ms)", "float"),
         ("cue_amplitude", "Genlik (tam ölçeğin oranı)", "float"),
         ("cue_decay_ms", "Sönüm süresi (ms, 0 = düz darbe)", "float"),
-        ("distance_full_mm", "Uzaklık titreşimi: tam şiddet mesafesi (mm)", "float"),
-        ("distance_send_ms", "Uzaklık titreşimi: gönderme aralığı (ms)", "float"),
     ]),
 ]
 
@@ -226,10 +224,6 @@ FIELD_HELP: dict[str, str] = {
     "10 dB daha yüksek ve sert duyulur: türü değiştirince seviyeyi kulaklıkla tekrar kontrol edin.",
     "cue_hybrid": "Hibrit koşul: darbe açıkken (üstteki kutu) denemelerin rastgele yarısında çalar. Her "
     "seviyede ve her referans tarafında yarı yarıya dengelenir; her denemenin durumu CSV'de cue_on sütununa yazılır.",
-    "distance_full_mm": "Uzaklık titreşimi (launcher'daki kutu): bileklik, parmak en yakın çubuktan bu kadar "
-    "uzaktayken tam şiddette (0,20 V rms, 200 Hz) titreşir; çubuğun içinde hiç, arada uzaklıkla orantılı (100 mm).",
-    "distance_send_ms": "Parmağın çubuğa uzaklığı ESP32'ye en fazla bu sıklıkla gönderilir (30 ms). ESP32 300 ms "
-    "boyunca uzaklık gelmezse susar; çubuğa giriş ve çıkış beklemeden gönderilir.",
     "masking_noise_trials_only": "Açık (varsayılan): gürültü sadece katılımcı çubukları keşfederken, yani "
     "denemenin başından cevaba kadar çalar; sesli cümleler, geri bildirim ve geçişler gürültüsüz duyulur. "
     "Kapalı: oturum boyunca kesintisiz çalar.",

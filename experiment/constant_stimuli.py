@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .config import ExperimentConfig
+from .config import TRIAL_CONDITIONS, ExperimentConfig
 
 
 @dataclass(frozen=True)
@@ -24,6 +24,8 @@ class TrialSpec:
     is_catch: bool = False
     is_practice: bool = False
     cue_on: bool | None = None   # hybrid sessions only: the top-edge cue in this trial; None = the session's setting
+    cue_shift_mm: float | None = None  # EV conflict only: the reference box's shift in this trial, + is up
+    condition: str | None = None  # mixed sessions: this trial's condition (config.TRIAL_CONDITIONS); None = the session's
 
 
 def compute_levels(cfg: ExperimentConfig) -> list[float]:
@@ -150,6 +152,11 @@ def build_practice_sequence(cfg: ExperimentConfig, rng: random.Random) -> list[T
             )
             remaining[level] -= 1
             used[level] += 1
+    if cfg.mixed_conditions and cfg.practice_conditions:
+        # The practice conditions in turn, as evenly as the count allows, in a random order (Ada, 29 Dec).
+        names = [cfg.practice_conditions[i % len(cfg.practice_conditions)] for i in range(len(trials))]
+        rng.shuffle(names)
+        trials = [replace(spec, condition=name) for spec, name in zip(trials, names)]
     return trials
 
 
@@ -171,6 +178,64 @@ def practice_passed(n_correct: int, n_practice_trials: int, pass_fraction: float
     block's job is to show they can do the task within the response window.
     """
     return n_correct >= practice_required_correct(n_practice_trials, pass_fraction)
+
+
+def trial_config(cfg: ExperimentConfig, spec: TrialSpec) -> ExperimentConfig:
+    """The settings one trial runs with: the session's, with this trial's condition (mixed sessions), hybrid cue and
+    conflict shift applied."""
+    changes: dict = {}
+    if spec.condition is not None:
+        changes.update(TRIAL_CONDITIONS[spec.condition], cue_conflict=spec.condition == "EVC")
+    if spec.cue_on is not None:  # hybrid session: this trial's own cue setting
+        changes.update(cue_enabled=spec.cue_on, cue_hybrid=False)
+    changes["cue_box_shift_mm"] = spec.cue_shift_mm or 0.0
+    return replace(cfg, **changes)
+
+
+def trial_condition(cfg: ExperimentConfig, spec: TrialSpec) -> str:
+    """The trial's condition in the paper's names (E, V, EV, EVC); a hybrid trial is E or EV."""
+    if spec.condition is not None:
+        return spec.condition
+    trial = trial_config(cfg, spec)
+    if not trial.ea_enabled:
+        return "V"
+    if not trial.cue_enabled:
+        return "E"
+    return "EVC" if trial.cue_conflict else "EV"
+
+
+def _mixed_sequence(cfg: ExperimentConfig, rng: random.Random) -> list[TrialSpec]:
+    """Every condition's trials in one session (Ada, 29 Dec), blocked like the single-condition block.
+
+    Each block holds every condition x level ``sweeps_per_block`` times, shuffled, so conditions and levels are spread
+    evenly over the session; reference sides are half left and half right within every condition x level. No catch
+    trials (the design has none).
+    """
+    levels = compute_levels(cfg)
+    cells = [(condition, level) for condition in cfg.conditions for level in levels]
+    sides = {cell: _side_assignment(cfg.trials_per_level, rng) for cell in cells}
+    used = {cell: 0 for cell in cells}
+    trials: list[TrialSpec] = []
+    for _ in range(cfg.trials_per_level // cfg.sweeps_per_block):
+        block: list[TrialSpec] = []
+        for cell in cells:
+            for _ in range(cfg.sweeps_per_block):
+                condition, level = cell
+                block.append(
+                    TrialSpec(
+                        level_pct=level,
+                        comparison_height_mm=comparison_height_mm(cfg.base_height_mm, level),
+                        reference_height_mm=cfg.base_height_mm,
+                        reference_side=sides[cell][used[cell]],
+                        is_catch=False,
+                        cue_shift_mm=cfg.cue_conflict_mm if condition == "EVC" else None,
+                        condition=condition,
+                    )
+                )
+                used[cell] += 1
+        rng.shuffle(block)
+        trials.extend(block)
+    return trials
 
 
 def build_trial_sequence(cfg: ExperimentConfig, seed: int) -> list[TrialSpec]:
@@ -198,6 +263,8 @@ def build_trial_sequence(cfg: ExperimentConfig, seed: int) -> list[TrialSpec]:
     order.
     """
     rng = random.Random(seed)
+    if cfg.mixed_conditions:
+        return _mixed_sequence(cfg, rng)
     levels = compute_levels(cfg)
 
     # Sides stay counterbalanced per level across the whole block, not per
@@ -207,6 +274,7 @@ def build_trial_sequence(cfg: ExperimentConfig, seed: int) -> list[TrialSpec]:
     used = {level: 0 for level in levels}
 
     def _spec(level: float, side: str, is_catch: bool, cue_on: bool | None = None) -> TrialSpec:
+        shift = cfg.cue_conflict_mm if cfg.cue_conflict else None  # fixed for now (Ada, 29 Dec)
         return TrialSpec(
             level_pct=level,
             comparison_height_mm=comparison_height_mm(cfg.base_height_mm, level),
@@ -214,6 +282,7 @@ def build_trial_sequence(cfg: ExperimentConfig, seed: int) -> list[TrialSpec]:
             reference_side=side,
             is_catch=is_catch,
             cue_on=cue_on,
+            cue_shift_mm=shift,
         )
 
     blocks: list[list[TrialSpec]] = []

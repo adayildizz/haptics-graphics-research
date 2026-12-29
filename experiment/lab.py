@@ -2,9 +2,11 @@
 
     python -m experiment.lab        (or double-click "Deneyi Baslat.bat" on the lab PC)
 
-The operator fills in the participant code, the condition (EA only, EA plus the cue, or hybrid), the exploring
-hand and, for the cue, its shape (the design file's double pulse or the decaying click, config.CUE_SHAPES). Everything else comes from the design file (``configs/session.yaml``), exactly as
-``python -m experiment.start`` uses it, so the two conditions differ only in ``cue_enabled``. The window checks
+The operator fills in the participant code, the exploring hand and the cue's shape (the design file's double pulse
+or the decaying click, config.CUE_SHAPES). There is no condition to choose: every session runs the paper's four
+conditions (E, V, EV, EV conflict) mixed in a random order (Ada, 29 Dec). A session that stopped part-way can be
+resumed where it stopped (resume.py). Everything else comes from the design file (``configs/session.yaml``), exactly
+as ``python -m experiment.start`` uses it. The window checks
 what it can before the start (calibration file, NI card, ESP32 on USB, earlier sessions of this participant)
 and shows each as a green or red line. The full supervisor form (``experiment.gui --advanced``) is still one click
 away under "Gelişmiş ayarlar", for rig checks and pilots, but a real session needs nothing from it. That window
@@ -28,7 +30,7 @@ from pathlib import Path
 
 import yaml
 
-from . import constant_stimuli, data_logger
+from . import constant_stimuli, data_logger, resume
 from .config import CUE_SHAPES, ExperimentConfig, config_to_dict, load_experiment_config
 from .force_session import cal_file_path
 from .start import (
@@ -36,6 +38,7 @@ from .start import (
     LEVEL_SETS,
     RESOLVED_CONFIG,
     SESSION_CONFIG,
+    condition_of,
     condition_of_snapshot,
     cue_shape_name,
     level_set_name,
@@ -48,11 +51,21 @@ from .start import (
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 CONDITION_LABELS = {
+    "mixed": "E, V, EV, EV çelişki (karışık)",
+    "v": "V: sadece titreşim (EA kapalı)",
+    "conflict": "EV çelişki",
     "ea": "Sadece EA",
     "cue": "EA + titreşim (üst kenar darbesi)",
     "hybrid": "Hibrit (titreşim rastgele yarısında)",  # cue_hybrid: earlier sessions only, not offered
 }
-LAUNCH_CONDITIONS = ("ea", "cue")  # the launcher's choices
+LAUNCH_CONDITION = "mixed"  # Ada, 29 Dec: the paper's four conditions mixed in every session; nothing to choose
+# What the launcher says about them (config.TRIAL_CONDITIONS; the conflict's shift is cue_conflict_mm).
+MIXED_TEXT = (
+    "E: sadece elektrovibrasyon  ·  V: sadece titreşim (EA kapalı)\n"
+    "EV: ikisi birlikte  ·  EV çelişki: referans çubuğun kutucuğu {shift:g} mm {way} (geçici)\n"
+    "Hepsi aynı oturumda, rastgele sırayla; her biri {per} deneme."
+)
+RESUME_LABEL = "Yarım kalan oturumu kaldığı yerden sürdür"
 # The cue's two shapes (config.CUE_SHAPES; Ada, 20 Dec: both tried in the lab). The first is the default.
 CUE_SHAPE_LABELS = {
     "pulses": "Çift darbe (200 Hz, 2 × 25 ms)",
@@ -60,8 +73,7 @@ CUE_SHAPE_LABELS = {
 }
 CUE_SHAPE_SHORT = {"pulses": "çift darbe", "click": "sönümlü tık", "custom": "özel (gelişmiş ayarlar)"}
 NOISE_LABELS = {"white": "beyaz", "brown": "kahverengi (brown)"}
-WITH_CUE = ("cue", "hybrid")  # the conditions with the top-edge cue, where its shape matters
-DISTANCE_LABEL = "Açık: çubuklardan uzaklaştıkça artan titreşim"
+WITH_CUE = ("cue", "hybrid", "v", "conflict", "mixed")  # the conditions with the top-edge cue, where its shape matters
 
 
 HAND_LABELS = {"right": "Sağ el", "left": "Sol el"}
@@ -190,7 +202,7 @@ def check_force_card(cfg: ExperimentConfig) -> Check:
 
 
 def check_cue(cfg: ExperimentConfig, ports=None) -> Check:
-    """Whether the ESP32 is on USB (cue, distance vibration or both). ``ports`` is pyserial's list, for tests."""
+    """Whether the ESP32 is on USB (the top-edge cue). ``ports`` is pyserial's list, for tests."""
     if not cfg.uses_esp32:
         return Check("Titreşim (ESP32)", OK, "Bu koşulda kullanılmıyor.")
     if cfg.cue_connection != "usb":
@@ -226,8 +238,8 @@ def check_cue(cfg: ExperimentConfig, ports=None) -> Check:
 
 
 def check_history(participant: str, condition: str, sessions: list[PastSession]) -> Check:
-    """Earlier sessions; the order is fixed (Ada, 14 Dec): EA only first, then EA plus the cue."""
-    if not any(s.condition == "ea" for s in sessions) and condition != "ea":
+    """Earlier sessions. Single-condition sessions (pilots) keep the old order: EA only first (Ada, 14 Dec)."""
+    if condition in ("cue", "v", "conflict") and not any(s.condition == "ea" for s in sessions):
         return Check(
             "Koşul sırası", WARN, f"{participant} için önce Sadece EA oturumu yapılır; bu kodla EA kaydı yok."
         )
@@ -317,11 +329,6 @@ def design_summary(cfg: ExperimentConfig) -> str:
     )
     if cfg.cue_enabled:
         text += f"\nTitreşim: {CUE_SHAPE_SHORT[cue_shape_name(cfg)]}, {cue_pattern_text(cfg)}"
-    if cfg.distance_vibration:
-        text += (
-            f"\nUzaklık titreşimi açık: çubuğun içinde yok, {cfg.distance_full_mm:g} mm ve ötesinde tam "
-            "(200 Hz, 0,20 V rms)"
-        )
     return text
 
 
@@ -403,7 +410,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     style.configure("Small.TLabel", foreground="#555555", font=("TkDefaultFont", 10))
 
     participant_var = tk.StringVar()
-    condition_var = tk.StringVar(value="")
+    condition_var = tk.StringVar(value=LAUNCH_CONDITION)
+    resume_var = tk.BooleanVar(value=False)
     hand_var = tk.StringVar(value="")
     shape_var = tk.StringVar(value=next(iter(CUE_SHAPE_LABELS)))  # the design file's pattern by default
     design_volume = design_noise_volume()
@@ -445,12 +453,13 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     entry.pack(anchor="w", pady=(4, 12))
     entry.focus_set()
 
-    tk.Label(frame, text="2. Koşul", font=base).pack(anchor="w")
-    for key in LAUNCH_CONDITIONS:
-        label = CONDITION_LABELS[key]
-        ttk.Radiobutton(frame, text=label, value=key, variable=condition_var, style="Big.TRadiobutton").pack(
-            anchor="w", padx=12
-        )
+    tk.Label(frame, text="2. Koşullar (seçim yok)", font=base).pack(anchor="w")
+    mixed_label = ttk.Label(frame, justify="left", wraplength=580, font=("TkDefaultFont", 12))
+    mixed_label.pack(anchor="w", padx=12)
+    resume_check = ttk.Checkbutton(frame, text=RESUME_LABEL, variable=resume_var, style="Big.TCheckbutton")
+    resume_check.pack(anchor="w", padx=12, pady=(6, 0))
+    resume_hint = ttk.Label(frame, style="Small.TLabel", justify="left", wraplength=560)
+    resume_hint.pack(anchor="w", padx=12)
 
     tk.Label(frame, text="3. Katılımcının keşif eli", font=base).pack(anchor="w", pady=(12, 0))
     hand_row = ttk.Frame(frame)
@@ -460,7 +469,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
             side="left", padx=(0, 24)
         )
 
-    tk.Label(frame, text="4. Titreşim deseni (üst kenar darbeli koşullarda)", font=base).pack(anchor="w", pady=(12, 0))
+    tk.Label(frame, text="4. Titreşim deseni (V, EV ve EV çelişki denemelerinde)", font=base).pack(anchor="w", pady=(12, 0))
     shape_row = ttk.Frame(frame)
     shape_row.pack(anchor="w", padx=12)
     shape_buttons = []
@@ -490,13 +499,6 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     ttk.Button(noise_row, text="Varsayılan", command=lambda: noise_var.set(design_volume)).pack(
         side="left", pady=(14, 0)
     )
-
-    distance_var = tk.BooleanVar(value=False)
-    tk.Label(frame, text="6. Uzaklık titreşimi", font=base).pack(anchor="w", pady=(12, 0))
-    distance_check = ttk.Checkbutton(frame, text=DISTANCE_LABEL, variable=distance_var, style="Big.TCheckbutton")
-    distance_check.pack(anchor="w", padx=12)
-    distance_hint = ttk.Label(frame, style="Small.TLabel", justify="left", wraplength=560)
-    distance_hint.pack(anchor="w", padx=12)
 
     checks_box = ttk.LabelFrame(frame, text="Hazırlık kontrolü", padding=10)
     checks_box.pack(fill="x", pady=(16, 8))
@@ -553,8 +555,23 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
         problem = participant_problem(participant_var.get())
         if problem:
             return None, [], problem
-        if not condition_var.get():
-            return None, [], "Koşulu seç."
+        participant = participant_var.get().strip()
+        earlier = resume.newest_session(participant, data_logger.DATA_DIR)
+        state["resumable"] = None
+        if earlier is not None:
+            try:
+                resumed, done, total = resume.resume_config(data_logger.DATA_DIR, earlier)
+                if done < total:
+                    state["resumable"] = (earlier, done, total)
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+        if resume_var.get() and state["resumable"]:
+            earlier, done, total = state["resumable"]
+            checks = [
+                Check("Sürdürme", OK, f"{earlier}: {done}/{total} deneme yapılmış, {total - done} kaldı; alıştırma yok."),
+                *readiness(resumed, condition_of(resumed))[1:],
+            ]
+            return resumed, checks, None
         if not hand_var.get():
             return None, [], "Keşif elini seç."
         with_cue = condition_var.get() in WITH_CUE
@@ -568,7 +585,6 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
             shape_var.get() if with_cue else None,
             noise_var.get(),
             overrides,
-            distance=distance_var.get(),
         )
         checks = [*readiness(cfg, condition_var.get()), check_noise(cfg, design_volume), check_advanced(overrides)]
         return cfg, checks, None
@@ -576,15 +592,14 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     def refresh(*_args) -> None:
         clear_button.configure(state="normal" if ADVANCED_OVERRIDES.exists() else "disabled")
         for button in shape_buttons:
-            button.configure(state="normal" if condition_var.get() in WITH_CUE else "disabled")
-        distance_hint.configure(
-            text=(
-                "Bütün oturum boyunca açık. Çubuğun içinde titreşim yok; dışarıda uzaklıkla artar, "
-                "100 mm'de tam. ESP32'de yeni yazılım olmalı."
-                if distance_var.get()
-                else "Kapalı: bileklik sadece seçilen koşulun üst kenar darbesini verir."
-            )
-        )
+            button.configure(state="disabled" if resume_var.get() else "normal")
+        try:
+            design = session_config(SESSION_CONFIG, "X", LAUNCH_CONDITION, overrides=read_overrides())
+            per = main_trial_count(design)[0] // max(len(design.conditions), 1)
+            way = "yukarıda" if design.cue_conflict_mm > 0 else "aşağıda"
+            mixed_label.configure(text=MIXED_TEXT.format(shift=abs(design.cue_conflict_mm), way=way, per=per))
+        except Exception:  # the checks below show what is wrong with the design file
+            pass
         for child in checks_frame.winfo_children():
             child.destroy()
         try:
@@ -602,6 +617,18 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
                 wraplength=540,
                 justify="left",
             ).pack(anchor="w")
+        resumable = state.get("resumable")
+        resume_check.configure(state="normal" if resumable else "disabled")
+        if resumable:
+            earlier, done, total = resumable
+            resume_hint.configure(
+                text=f"{earlier} yarım kalmış ({done}/{total}). İşaretlersen kalan {total - done} deneme yeni bir "
+                "oturum olarak çalışır; el ve desen ilk oturumdaki gibi kalır."
+            )
+        else:
+            if resume_var.get():
+                resume_var.set(False)
+            resume_hint.configure(text="Bu kodla yarım kalmış oturum yok.")
         if cfg is not None:
             summary_var.set(design_summary(cfg))
         ready = cfg is not None and not any(c.state == FAIL for c in checks)
@@ -653,7 +680,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
             return
         start_button.configure(bg="#b8b8b8")
         shape = f", {CUE_SHAPE_SHORT[cue_shape_name(cfg)]}" if cfg.cue_enabled else ""
-        result_var.set(f"Oturum çalışıyor: {cfg.participant_id}, {CONDITION_LABELS[condition_var.get()]}{shape}…")
+        result_var.set(f"Oturum çalışıyor: {cfg.participant_id}, {CONDITION_LABELS[condition_of(cfg)]}{shape}…")
         start_button.configure(state="disabled")
         root.withdraw()
         threading.Thread(target=wait, args=(cfg.participant_id,), daemon=True).start()
@@ -672,7 +699,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
 
     start_button.configure(command=on_start)
     noise_var.trace_add("write", on_noise_change)
-    for var in (participant_var, condition_var, hand_var, shape_var, distance_var):
+    for var in (participant_var, condition_var, hand_var, shape_var, resume_var):
         var.trace_add("write", refresh)
     refresh()
     root.mainloop()

@@ -45,11 +45,15 @@ def cue_lockout_ms(cfg: ExperimentConfig) -> float:
     return max(pattern_ms + cfg.cue_box_rest_ms, cfg.cue_min_interval_ms)
 
 
-def cue_for(cfg: ExperimentConfig, bars) -> rl.TopEdgeCue | rl.TopBoxCue:
-    """The top-edge cue the settings ask for: the box at the bar's top (default) or the line crossing."""
+def cue_for(cfg: ExperimentConfig, bars, shifts: dict[str, float] | None = None) -> rl.TopEdgeCue | rl.TopBoxCue:
+    """The top-edge cue the settings ask for: the box at the bar's top (default) or the line crossing.
+
+    ``shifts``: a box's shift by bar name, + is up (the EV conflict condition moves the reference bar's box).
+    """
     if cfg.cue_zone == "box":
         return rl.TopBoxCue(
             bars,
+            shifts=shifts,
             height_mm=cfg.cue_box_mm,
             place=cfg.cue_box_place,
             play=cfg.cue_box_play,
@@ -105,15 +109,10 @@ class TrialRenderer:
         self._start_afresh()
         # The Haptuator cue: a pulse when the finger crosses a bar's top edge, sent to the ESP32 (cue_link.py).
         self._link = CUE_LINK
-        self._cue = cue_for(cfg, self._nominal) if cfg.cue_enabled else None
-        # The distance vibration: its level follows the finger's distance to the nearest bar (same link).
-        self._distance = (
-            rl.DistanceVibration(
-                self._nominal, full_mm=cfg.distance_full_mm, send_s=cfg.distance_send_ms / 1000.0
-            )
-            if cfg.distance_vibration
-            else None
-        )
+        reference = "right" if left_is_comparison else "left"
+        shifts = {reference: cfg.cue_box_shift_mm} if cfg.cue_box_shift_mm else None
+        self._cue = cue_for(cfg, self._nominal, shifts) if cfg.cue_enabled else None
+        self._ea = cfg.ea_enabled  # V condition: the signal never goes on
 
     def _start_afresh(self) -> None:
         """New decision state: at the start of a trial and whenever the finger comes back onto the glass."""
@@ -141,11 +140,11 @@ class TrialRenderer:
         side = rl.side_at(self._nominal, x_mm, y_mm)
         if touched_down:
             plan = replace(plan, edge="touch")
+        if not self._ea:
+            plan = replace(plan, on=False)
         self._signal.submit(plan)
         if self._cue is not None:
             self._step_cue(now_s, x_mm, y_mm, finger_down)
-        if self._distance is not None:
-            self._step_distance(now_s, x_mm, y_mm, finger_down)
         self._log(self._signal.drain())
         self._log_contact(now_s, contact, side)
         return FrameDecision(plan.on, side, finger_down)
@@ -172,21 +171,11 @@ class TrialRenderer:
                 )
         self._log_cues()
 
-    def _step_distance(self, now_s: float, x_mm: float, y_mm: float, finger_down: bool) -> None:
-        """Send this frame's distance (or STOP on a lift), if one is due. Each line is logged by the link (cue_sent)."""
-        step = self._distance.step(rl.Sample(now_s, x_mm, y_mm), finger_down)
-        if step is not None and self._link is not None:
-            self._link.send(step[0], now_s)
-            self._log_cues()
-
     def finish(self, reason: str, now_s: float) -> None:
         """Signal off; every write and the trial's sampling statistics are in the trace before this returns."""
         global _warned_no_touch
         self._log(self._signal.stop_trial(reason))
-        stop = self._distance.stop() if self._distance is not None else None
-        if stop is not None and self._link is not None:
-            self._link.send(stop, now_s)  # the vibration ends with the trial, not 300 ms later
-        if (self._cue is not None or self._distance is not None) and self._link is not None:
+        if self._cue is not None and self._link is not None:
             self._link.flush(CUE_FLUSH_S)
             self._log_cues()
         if not CONTACT.device_reports_touch and not _warned_no_touch:

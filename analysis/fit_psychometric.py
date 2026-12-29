@@ -226,6 +226,25 @@ def load_session_csvs(paths: list[Path]) -> tuple[list[float], list[int], list[i
     return aggregate_by_level(level_pct, reference_side, response)
 
 
+def load_session_csvs_by_condition(paths: list[Path]) -> dict[str, tuple[list[float], list[int], list[int]]]:
+    """As ``load_session_csvs``, one aggregate per condition (the ``condition`` column: E, V, EV, EVC; Ada, 29 Dec).
+
+    Rows of older CSVs without the column are grouped under ``""``.
+    """
+    from experiment import data_logger
+
+    rows_by: dict[str, tuple[list[float], list[str], list[str]]] = {}
+    for path in paths:
+        for row in data_logger.load_trials(Path(path)):
+            if row["is_practice"] or row["outcome"] != "answered":
+                continue
+            levels, sides, responses = rows_by.setdefault(str(row.get("condition") or ""), ([], [], []))
+            levels.append(row["level_pct"])
+            sides.append(row["reference_side"])
+            responses.append(row["response"])
+    return {name: aggregate_by_level(*columns) for name, columns in sorted(rows_by.items())}
+
+
 def simulate_ideal_observer(
     levels: list[float],
     trials_per_level: int,
@@ -282,11 +301,31 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--psignifit", action="store_true", help="Use psignifit (Bayesian) instead of the default scipy MLE fit."
     )
+    parser.add_argument(
+        "--by-condition",
+        action="store_true",
+        help="One fit per condition (E, V, EV, EVC), saved as <out>_<condition>.png/.json; PSE shifts between EV "
+        "and EVC give the cue weights.",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = _parse_args()
+    if args.by_condition:
+        for name, (levels, n_trials, n_taller) in load_session_csvs_by_condition(args.csv_paths).items():
+            fit = fit_psychometric(
+                levels,
+                n_trials,
+                n_taller,
+                jnd_lower_pct=args.jnd_lower_pct,
+                jnd_upper_pct=args.jnd_upper_pct,
+                prefer_psignifit=args.psignifit,
+            )
+            out = args.out.with_name(f"{args.out.stem}_{name or 'all'}{args.out.suffix}")
+            plot_psychometric(fit, out)
+            print(f"{name or '(no condition)'}: pse={fit.pse:.4f} jnd={fit.jnd:.4f} lapse={fit.lapse_rate:.4f} -> {out}")
+        return 0
     levels, n_trials, n_taller = load_session_csvs(args.csv_paths)
     fit = fit_psychometric(
         levels,

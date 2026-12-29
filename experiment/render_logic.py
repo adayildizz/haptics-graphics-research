@@ -376,6 +376,10 @@ def cue_box(bar: Rect, height_mm: float, place: str) -> Rect:
     return Rect(bar.name, bar.x0, bar.x1, top, bottom)
 
 
+def _moved(box: Rect, up_mm: float) -> Rect:
+    return Rect(box.name, box.x0, box.x1, box.y_top - up_mm, box.y_bottom - up_mm)
+
+
 class TopBoxCue:
     """The top-edge cue as a box (the professor, 29 Dec): pulses while the finger is in a box at a bar's top.
 
@@ -405,6 +409,7 @@ class TopBoxCue:
         lockout_s: float = 0.13,
         rearm_mm: float = 3.0,
         jump_mm: float = 20.0,
+        shifts: dict[str, float] | None = None,
     ) -> None:
         if lockout_s <= 0.0:
             raise ValueError("lockout_s must be positive: one actuator plays one pattern at a time")
@@ -413,7 +418,12 @@ class TopBoxCue:
         if play not in CUE_BOX_PLAYS:
             raise ValueError(f"play must be one of {CUE_BOX_PLAYS}, not {play!r}")
         self.bars = tuple(bars)
-        self.boxes = tuple(cue_box(bar, height_mm, place) for bar in self.bars)
+        # EV conflict (Ada, 29 Dec): a bar's box moved ``shifts[name]`` mm up (+) or down (-) from where the EA puts
+        # the bar's top, while the EA keeps the bar where it is.
+        shifts = shifts or {}
+        self.boxes = tuple(
+            _moved(cue_box(bar, height_mm, place), shifts.get(bar.name, 0.0)) for bar in self.bars
+        )
         self.play = play
         self.lockout_s = lockout_s
         self.rearm_mm = rearm_mm
@@ -480,56 +490,3 @@ class TopBoxCue:
         dx = max(box.x0 - sample.x_mm, 0.0, sample.x_mm - box.x1)
         dy = max(box.y_top - sample.y_mm, 0.0, sample.y_mm - box.y_bottom)
         return math.hypot(dx, dy) >= self.rearm_mm
-
-
-def distance_to_bars(bars: Sequence[Rect], x_mm: float, y_mm: float) -> float:
-    """Shortest distance from the finger to the nearest bar's rectangle, in mm; 0 inside one (distance vibration)."""
-
-    def distance(bar: Rect) -> float:
-        dx = max(bar.x0 - x_mm, 0.0, x_mm - bar.x1)
-        dy = max(bar.y_top - y_mm, 0.0, y_mm - bar.y_bottom)
-        return math.hypot(dx, dy)
-
-    return min(distance(bar) for bar in bars)
-
-
-class DistanceVibration:
-    """What to send for the distance vibration (Ada, 29 Dec; the lab's BarDistance sketch).
-
-    While the finger is down, "D <value>" at most every ``send_s``: the distance to the nearest bar scaled so that
-    ``full_mm`` is 100, the firmware's full level (0 inside a bar). Getting into a bar, or coming out of one, is sent
-    at once, so the vibration stops and starts on the edge. A lift sends "STOP" once.
-    """
-
-    FULL = 100.0  # the firmware's DISTANCE_FULL
-
-    def __init__(self, bars: Sequence[Rect], *, full_mm: float = 100.0, send_s: float = 0.03) -> None:
-        if full_mm <= 0.0 or send_s <= 0.0:
-            raise ValueError("full_mm and send_s must be positive")
-        self.bars = tuple(bars)
-        self.full_mm = full_mm
-        self.send_s = send_s
-        self._last_s = -math.inf
-        self._last_value: float | None = None  # None: nothing sounding (start, or after STOP)
-
-    def step(self, sample: Sample, down: bool = True) -> tuple[str, float] | None:
-        """The line to send at this sample, if any, with the distance in mm (NaN for STOP)."""
-        if not down:
-            if self._last_value is None:
-                return None
-            self._last_value = None
-            return "STOP", math.nan
-        distance_mm = distance_to_bars(self.bars, sample.x_mm, sample.y_mm)
-        value = round(min(distance_mm / self.full_mm, 1.0) * self.FULL, 1)
-        edge = self._last_value is None or (value == 0.0) != (self._last_value == 0.0)
-        if not edge and sample.t_s - self._last_s < self.send_s:
-            return None
-        self._last_s, self._last_value = sample.t_s, value
-        return f"D {value:g}", distance_mm
-
-    def stop(self) -> str | None:
-        """STOP at the end of a trial, if anything may still be sounding."""
-        if self._last_value is None:
-            return None
-        self._last_value = None
-        return "STOP"

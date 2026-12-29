@@ -355,16 +355,6 @@ def test_cue_hybrid_practice_is_half_with_the_cue():
     assert len(trials) == 16 and sum(bool(t.cue_on) for t in trials) == 8
 
 
-def test_the_distance_vibration_does_not_change_the_trials():
-    """It is on or off for the whole session (Ada, 29 Dec): never split over trials."""
-    from experiment.constant_stimuli import build_trial_sequence
-    from experiment.start import SESSION_CONFIG, session_config
-
-    off = build_trial_sequence(session_config(SESSION_CONFIG, "P01", "cue"), 7)
-    on = build_trial_sequence(session_config(SESSION_CONFIG, "P01", "cue", distance=True), 7)
-    assert on == off
-
-
 def test_ea_and_cue_sessions_leave_cue_on_unset_and_keep_their_order():
     from experiment.constant_stimuli import build_trial_sequence
     from experiment.start import SESSION_CONFIG, session_config

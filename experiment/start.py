@@ -1,12 +1,11 @@
 """Start one real session with a single command.
 
-    python -m experiment.start P01 ea     # first session: EA only
-    python -m experiment.start P01 cue    # second session: EA plus the top-edge cue
-    python -m experiment.start P01 cue --distance  # with the distance vibration on (pilot)
+    python -m experiment.start P01            # the session: E, V, EV and EV conflict trials mixed (Ada, 29 Dec)
+    python -m experiment.start P01 --resume   # go on with P01's newest session where it stopped
+    python -m experiment.start P01 ea         # one condition only (pilots): ea, v, cue (EV) or conflict
 
-The design comes from one file (``configs/session.yaml`` by default). The command changes only two things in
-it: ``participant_id`` from PARTICIPANT and ``cue_enabled`` from CONDITION, so the two conditions cannot differ
-in anything else. Before the session starts it prints a summary, refuses to start if the force sensor is on and
+The design comes from one file (``configs/session.yaml`` by default). The command changes only the participant
+and the condition settings in it, so the conditions cannot differ in anything else. Before the session starts it prints a summary, refuses to start if the force sensor is on and
 its calibration file is missing, warns if the data folder already holds sessions of this participant, and waits
 for Enter. The session itself runs through ``experiment.main``, as from the GUI.
 """
@@ -34,28 +33,43 @@ RESOLVED_CONFIG = CONFIGS_DIR / ".start_session.yaml"  # git ignores it; rewritt
 # settings changed there are kept, here, as changes on top of the design file. The launcher uses them until they
 # are cleared; the design file itself is never rewritten. Git ignores it.
 ADVANCED_OVERRIDES = CONFIGS_DIR / ".advanced_overrides.yaml"
-# condition -> the settings it changes. (hybrid, the cue in a random half, is a setting only: cue_hybrid.)
-_OFF = {"cue_enabled": False, "cue_hybrid": False}
+# condition -> the settings it changes. "mixed" (the default, and the launcher's only choice): the paper's table, E,
+# V, EV and EV conflict trials in one session in a random order (Ada, 29 Dec). The others run one condition for a
+# whole session (pilots): E = ea, V = v, EV = cue, EV conflict = conflict. (hybrid is a setting only: cue_hybrid.)
+_OFF = {"cue_enabled": False, "cue_hybrid": False, "ea_enabled": True, "cue_conflict": False, "mixed_conditions": False}
 CONDITIONS = {
+    "mixed": {**_OFF, "cue_enabled": True, "mixed_conditions": True},
     "ea": _OFF,
+    "v": {**_OFF, "cue_enabled": True, "ea_enabled": False},
     "cue": {**_OFF, "cue_enabled": True},
+    "conflict": {**_OFF, "cue_enabled": True, "cue_conflict": True},
 }
 CONDITION_NAMES = {
-    "ea": "EA only",
-    "cue": "EA plus top-edge cue",
+    "mixed": "E, V, EV and EV conflict trials mixed in a random order",
+    "ea": "E: electroadhesion only",
+    "v": "V: top-region vibration only, electroadhesion off",
+    "cue": "EV: electroadhesion plus the congruent top-region vibration",
+    "conflict": "EV conflict: the reference bar's vibration box moved up or down",
     "hybrid": "EA plus top-edge cue in a random half (cue_hybrid)",  # a setting, not a condition to start
 }
 
 
+
 # Set in the launcher's own window (participant, hand, condition, noise level), so the advanced settings leave them.
 LAUNCHER_KEYS = frozenset(
-    {"participant_id", "dominant_hand", "masking_noise_volume", "pilot_session", "distance_vibration", *_OFF}
+    {"participant_id", "dominant_hand", "masking_noise_volume", "pilot_session", "resume_session", *_OFF}
 )
 
 
 def condition_of(cfg: ExperimentConfig) -> str:
+    if cfg.mixed_conditions:
+        return "mixed"
     if cfg.cue_hybrid:
         return "hybrid"
+    if cfg.cue_conflict:
+        return "conflict"
+    if not cfg.ea_enabled:
+        return "v"
     return "cue" if cfg.cue_enabled else "ea"
 # Pilot level sets (Ada, 20 Dec): --levels picks delta_max_pct; without it the design file's value is used.
 # With n_levels 7 each gives three magnitudes per sign. The chosen value is saved in the config snapshot.
@@ -70,14 +84,18 @@ LEVEL_SETS = {
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m experiment.start",
-        description="Start one session: ea (EA only) or cue (EA plus the top-edge cue), with or without the distance vibration.",
+        description="Start one session: the E, V, EV and EV conflict trials mixed (default), or one condition (pilots).",
     )
     parser.add_argument("participant", help="Participant ID, e.g. P01.")
     parser.add_argument(
-        "condition", choices=sorted(CONDITIONS), help="ea: cue off; cue: cue on."
+        "condition",
+        nargs="?",
+        default="mixed",
+        choices=sorted(CONDITIONS),
+        help="ea (E): EA only; v (V): vibration only, EA off; cue (EV): both; conflict (EV conflict): the box moved.",
     )
     parser.add_argument(
-        "--distance", action="store_true", help="Distance vibration on: the wristband vibrates more the further the finger is from the bars."
+        "--resume", action="store_true", help="Go on with this participant's newest session where it stopped."
     )
     parser.add_argument("--config", type=Path, default=SESSION_CONFIG, help="Design file (default: %(default)s).")
     parser.add_argument(
@@ -98,7 +116,6 @@ def session_config(
     cue_shape: str | None = None,
     noise_volume: float | None = None,
     overrides: dict | None = None,
-    distance: bool = False,
 ) -> ExperimentConfig:
     """The design file with only the participant, the cue (and, if given, the hand, a pilot level set and the cue's
     shape, config.CUE_SHAPES, and the masking noise level) changed. ``overrides`` are the settings changed in the
@@ -107,7 +124,7 @@ def session_config(
     if not participant.strip():
         raise ValueError("the participant ID must not be empty")
     cfg = replace(
-        load_experiment_config(path), participant_id=participant, distance_vibration=bool(distance), **CONDITIONS[condition]
+        load_experiment_config(path), participant_id=participant, **CONDITIONS[condition]
     )
     if hand is not None:
         cfg = replace(cfg, dominant_hand=hand)
@@ -175,8 +192,14 @@ def main_trial_count(cfg: ExperimentConfig) -> tuple[int, int]:
 
 def condition_of_snapshot(snapshot: dict) -> str:
     """The condition of a session from its config snapshot (as ``condition_of``, for files on disk)."""
+    if snapshot.get("mixed_conditions"):
+        return "mixed"
     if snapshot.get("cue_hybrid"):
         return "hybrid"
+    if snapshot.get("cue_conflict"):
+        return "conflict"
+    if snapshot.get("ea_enabled") is False:
+        return "v"
     return "cue" if snapshot.get("cue_enabled") else "ea"
 
 
@@ -206,8 +229,8 @@ def summary(cfg: ExperimentConfig, condition: str) -> str:
         force = "off"
     where = cfg.cue_port if cfg.cue_connection == "usb" else cfg.cue_device_name
     cue = f"on, {cfg.cue_connection} ({where}), shape {cue_shape_name(cfg)}" if cfg.cue_enabled else "off"
-    if cfg.distance_vibration:
-        cue += f"; distance vibration on (full from {cfg.distance_full_mm:g} mm, {cfg.cue_connection} {where})"
+    if cfg.mixed_conditions:
+        cue += f"; conditions {', '.join(cfg.conditions)}, EVC shift {cfg.cue_conflict_mm:+g} mm (temporary)"
     noise = f"{cfg.masking_noise_type}, volume {cfg.masking_noise_volume:g}" if cfg.masking_noise else "off"
     lines = [
         ("Participant", cfg.participant_id),
@@ -244,11 +267,25 @@ def run(argv: list[str] | None = None, data_dir: Path = data_logger.DATA_DIR) ->
     args = parse_args(argv)
     try:
         cfg = session_config(
-            args.config, args.participant, args.condition, args.hand, args.levels, distance=args.distance
+            args.config, args.participant, args.condition, args.hand, args.levels
         )
     except (OSError, ValueError, TypeError) as exc:
         print(f"ERROR: cannot use {args.config}: {exc}")
         return 2
+
+    if args.resume:
+        from . import resume
+
+        earlier = resume.newest_session(cfg.participant_id, data_dir)
+        if earlier is None:
+            print(f"ERROR: no session of {cfg.participant_id} to go on with in {data_dir}.")
+            return 2
+        cfg, done, total = resume.resume_config(data_dir, earlier)
+        if done >= total:
+            print(f"ERROR: {earlier} is complete ({done}/{total} trials); there is nothing to go on with.")
+            return 2
+        print(f"Going on with {earlier}: {done}/{total} trials done, {total - done} to go, no practice.")
+        args.condition = condition_of(cfg)
 
     print(f"Session from {args.config}:")
     print(summary(cfg, args.condition))
@@ -260,7 +297,7 @@ def run(argv: list[str] | None = None, data_dir: Path = data_logger.DATA_DIR) ->
         return 2
 
     n_before = existing_sessions(cfg.participant_id, data_dir)
-    if n_before:
+    if n_before and not cfg.resume_session:
         print(
             f"\nWARNING: {data_dir} already holds {n_before} session(s) of {cfg.participant_id}. "
             "Check that the participant ID is right."

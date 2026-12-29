@@ -55,7 +55,9 @@ def events_of(trace_path: Path, event_type: str) -> list[dict]:
 
 def test_only_the_generator_module_can_switch_the_output():
     for path in sorted((REPO_ROOT / "experiment").glob("*.py")):
-        if path.name == "stimulus.py":
+        # generator_check.py is the rig check (21 Dec): run by hand, outside a session, to switch the output on
+        # and off once and see whether the generator follows.
+        if path.name in ("stimulus.py", "generator_check.py"):
             continue
         source = path.read_text()
         assert "OUTP " not in source and "OUTP:" not in source, path.name  # the SCPI output command

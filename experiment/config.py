@@ -12,7 +12,7 @@ may be hard-coded outside that dataclass.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +71,16 @@ CUE_SHAPES = {
                "cue_amplitude": 0.2, "cue_decay_ms": 0.0},
     "click": {"cue_frequency_hz": 150.0, "cue_pulse_count": 1, "cue_pulse_ms": 40.0, "cue_gap_ms": 0.0,
               "cue_amplitude": 0.15, "cue_decay_ms": 13.0},
+}
+
+
+# Per-trial settings of each condition of the paper's table (Ada, 29 Dec). EVC also moves the reference box by
+# cue_conflict_mm (constant_stimuli.trial_config).
+TRIAL_CONDITIONS = {
+    "E": {"ea_enabled": True, "cue_enabled": False},
+    "V": {"ea_enabled": False, "cue_enabled": True},
+    "EV": {"ea_enabled": True, "cue_enabled": True},
+    "EVC": {"ea_enabled": True, "cue_enabled": True},
 }
 
 
@@ -169,6 +179,10 @@ class ExperimentConfig:
     # Rendering (README: Rendering Method)
     signal_watchdog_ms: float = 100.0
 
+    # Electrovibration (EA) on the bars. False only in the V condition (Ada, 29 Dec: E, V, EV, EV conflict): the
+    # Haptuator's box cue alone; the renderer then never switches the signal on.
+    ea_enabled: bool = True
+
     # Haptuator top-edge cue, sent to the ESP32 (README: Top-edge cue; firmware/esp32_cue)
     cue_enabled: bool = False
     # Hybrid condition (Ada, 20 Dec): with cue_enabled, the cue is on in a random half of the trials, balanced per
@@ -185,6 +199,22 @@ class ExperimentConfig:
     cue_box_play: str = "repeat"  # repeat: again and again while inside | enter: once on getting in
     # After each pattern, this long with nothing new: a pattern always plays to its end and two never touch (Ada, 29 Dec).
     cue_box_rest_ms: float = 50.0
+    # EV conflict (Ada, 29 Dec): in the conflict trials the reference bar's box is moved cue_conflict_mm up (+) or down
+    # (-), always the same, so the vibration puts the reference's top somewhere else than the EA does. TEMPORARY: the
+    # professor has not decided the shift yet (Ada asks at the meeting). Each trial's shift is logged (cue_shift_mm).
+    cue_conflict: bool = False  # a whole session of conflict trials (start: conflict); mixed sessions set it per trial
+    cue_conflict_mm: float = 10.0
+    cue_box_shift_mm: float = 0.0  # set per trial: the reference box's shift, + is up
+
+    # The conditions of the paper's table (Ada, 29 Dec), mixed: every condition's trials in one session, in a random
+    # order, balanced per condition x level x reference side (constant_stimuli.build_trial_sequence). E: EA only.
+    # V: the Haptuator's box alone, EA off. EV: both. EVC: EV with the reference box moved cue_conflict_mm.
+    mixed_conditions: bool = False
+    # Set by start --resume / the launcher (resume.py): the session this one goes on with; practice is skipped and only
+    # the trials not done yet run, numbered as in the whole session.
+    resume_session: str = ""
+    conditions: list[str] = field(default_factory=lambda: ["E", "V", "EV", "EVC"])
+    practice_conditions: list[str] = field(default_factory=lambda: ["E", "V", "EV"])  # with feedback: no conflict
     cue_rearm_mm: float = 3.0
     cue_corner_mm: float = 1.0
     cue_jump_mm: float = 20.0
@@ -197,14 +227,6 @@ class ExperimentConfig:
     cue_amplitude: float = 0.20  # fraction of the amplifier's full scale, at most CUE_AMPLITUDE_MAX
     cue_decay_ms: float = 0.0  # 0: flat bursts; above 0: decaying click (CUE_SHAPES["click"]); needs new firmware
 
-    # Distance vibration (Ada, 29 Dec; the lab's BarDistance sketch): while the finger is on the glass, the Haptuator on
-    # the wristband plays a continuous 200 Hz vibration whose level follows the finger's distance to the nearest bar:
-    # none inside a bar, growing with the distance, full from distance_full_mm on. Same link as the top-edge cue.
-    # On or off for the whole session (the launcher's checkbox), in either condition.
-    distance_vibration: bool = False
-    distance_full_mm: float = 100.0  # the distance at which the vibration is full (0.20 V rms in the firmware)
-    distance_send_ms: float = 30.0  # at most this often a new distance to the ESP32 (it mutes after 300 ms without)
-
     @property
     def is_pilot(self) -> bool:
         """A pilot session: a pilot setting was used, or the participant code starts with PILOT or TEST."""
@@ -214,8 +236,8 @@ class ExperimentConfig:
 
     @property
     def uses_esp32(self) -> bool:
-        """Whether the session talks to the ESP32: for the top-edge cue, the distance vibration, or both (one link)."""
-        return self.cue_enabled or self.distance_vibration
+        """Whether the session talks to the ESP32 (the top-edge cue)."""
+        return self.cue_enabled
 
     # Hardware
     carrier_freq_hz: float = 125.0
@@ -290,10 +312,6 @@ class ExperimentConfig:
             )
         if self.cue_connection not in ("usb", "bluetooth"):
             raise ValueError("cue_connection must be 'usb' or 'bluetooth'")
-        if self.distance_full_mm <= 0:
-            raise ValueError("distance_full_mm must be > 0")
-        if not 10.0 <= self.distance_send_ms <= 200.0:
-            raise ValueError("distance_send_ms must be 10-200 ms (the ESP32 mutes after 300 ms without a distance)")
         if self.cue_hybrid and not self.cue_enabled:
             raise ValueError("cue_hybrid needs cue_enabled: true (the cue is on in half of the trials)")
         if self.uses_esp32 and self.cue_connection == "usb" and not self.cue_port.strip():
@@ -310,6 +328,23 @@ class ExperimentConfig:
             raise ValueError("cue_box_play must be 'repeat' or 'enter'")
         if not 0 <= self.cue_box_rest_ms <= 1000:
             raise ValueError("cue_box_rest_ms must be 0-1000 ms")
+        if self.cue_conflict and not (self.cue_enabled and self.cue_zone == "box"):
+            raise ValueError("cue_conflict needs cue_enabled: true and cue_zone: box (the box is what moves)")
+        for name in [*self.conditions, *self.practice_conditions]:
+            if name not in TRIAL_CONDITIONS:
+                raise ValueError(f"unknown condition {name!r}: use {', '.join(TRIAL_CONDITIONS)}")
+        if self.mixed_conditions and (not self.conditions or len(set(self.conditions)) != len(self.conditions)):
+            raise ValueError("conditions must list each condition once")
+        if self.mixed_conditions and self.cue_hybrid:
+            raise ValueError("mixed_conditions and cue_hybrid cannot both be on")
+        if self.mixed_conditions and self.cue_zone != "box" and {"V", "EV", "EVC"} & set(self.conditions):
+            raise ValueError("the V, EV and EVC conditions need cue_zone: box")
+        if self.cue_conflict and self.cue_hybrid:
+            raise ValueError("cue_conflict and cue_hybrid cannot both be on")
+        if self.cue_conflict_mm <= 0:
+            raise ValueError("cue_conflict_mm must be > 0")
+        if not (self.ea_enabled or self.cue_enabled):
+            raise ValueError("ea_enabled false needs cue_enabled true: a session with no cue at all")
         if self.cue_rearm_mm < 0 or self.cue_corner_mm < 0:
             raise ValueError("cue_rearm_mm and cue_corner_mm must be >= 0")
         if self.cue_jump_mm <= 0:
@@ -357,6 +392,10 @@ def _load_raw_config(path: Path) -> dict[str, Any]:
 
 REMOVED_KEYS = frozenset(
     {
+        # The distance vibration (29 Dec) stays on main; the experiment branch has the conditions table instead.
+        "distance_vibration",
+        "distance_full_mm",
+        "distance_send_ms",
         "staircase_dh_start_pct",
         "staircase_dh_min_pct",
         "staircase_dh_step_pct",
