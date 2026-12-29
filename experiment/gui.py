@@ -56,6 +56,7 @@ LAST_USED_PATH = CONFIGS_DIR / ".last_used.yaml"  # only the config the standalo
 
 # (attribute, Turkish label, kind)
 # kind in {"float", "int", "optional_int", "bool", "mode", "hand", "cue_connection", "noise_type", "seconds", "str"}
+# or one of CUE_BOX_CHOICES' keys
 FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
     ("Katılımcı", [
         ("participant_id", "Katılımcı ID", "str"),
@@ -117,6 +118,11 @@ FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
         ("cue_connection", "ESP32 bağlantısı", "cue_connection"),
         ("cue_port", "USB portu (auto = kendisi bulur)", "str"),
         ("cue_device_name", "ESP32 Bluetooth adı", "str"),
+        ("cue_zone", "Darbe bölgesi", "cue_zone"),
+        ("cue_box_mm", "Kutucuk yüksekliği (mm)", "float"),
+        ("cue_box_place", "Kutucuğun yeri", "cue_box_place"),
+        ("cue_box_play", "Kutucukta çalma", "cue_box_play"),
+        ("cue_box_rest_ms", "Desenden sonra bekleme (ms)", "float"),
         ("cue_rearm_mm", "Yeniden kurulma mesafesi (mm)", "float"),
         ("cue_corner_mm", "Köşe toleransı (mm)", "float"),
         ("cue_jump_mm", "Sıçrama sınırı (mm)", "float"),
@@ -137,6 +143,12 @@ MODE_CHOICES = ["constant_stimuli"]
 HAND_CHOICES = ["", "left", "right"]
 CUE_CONNECTION_CHOICES = ["usb", "bluetooth"]
 NOISE_TYPE_CHOICES = list(MASKING_NOISE_TYPES)
+# The top-edge cue box (the professor, 29 Dec): readonly choices, like the ones above.
+CUE_BOX_CHOICES = {
+    "cue_zone": ["box", "line"],
+    "cue_box_place": ["inside", "above", "centered"],
+    "cue_box_play": ["repeat", "enter"],
+}
 
 # "seconds" alanlarının spinbox sınırları. Panel sınırları; gerçek doğrulama
 # config.py'de (response_timeout_s > 0). Üst sınır, yanlışlıkla girilen bir
@@ -254,9 +266,19 @@ FIELD_HELP: dict[str, str] = {
     "cue_port": "Yalnızca usb için. auto: ESP32'yi USB portları arasında kendisi bulur. Bulamazsa Aygıt "
     "Yöneticisi'nde görünen portu yazın (ör. COM5). Deney sırasında Arduino seri monitörü kapalı olmalı.",
     "cue_device_name": "Yalnızca bluetooth için: ESP32'nin Bluetooth'ta göründüğü ad (firmware/esp32_cue: EA-CUE).",
+    "cue_zone": "box: çubuğun üstünde, çubuk genişliğinde bir kutucuk; parmak içindeyken desen çalar (hocanın "
+    "isteği). line: eski davranış, üst kenar çizgisi her geçildiğinde bir darbe.",
+    "cue_box_mm": "Kutucuğun yüksekliği (mm). Genişliği çubuğunki kadar.",
+    "cue_box_place": "inside: çubuğun en üstteki kısmı. above: üst kenarın hemen üstü (çubuğun dışı). centered: "
+    "yarısı üstte, yarısı içte. inside'da elektrovibrasyon da aynı yerde açık.",
+    "cue_box_play": "repeat: parmak kutucukta kaldıkça desen tekrar tekrar çalar. enter: kutucuğa girince bir kez; "
+    "parmak kutucuktan yeniden kurulma mesafesi kadar uzaklaşmadan tekrar çalmaz.",
+    "cue_box_rest_ms": "Her desenden sonra bu kadar süre yeni desen başlamaz. Hızlı girip çıkınca da bir desen "
+    "hep sonuna kadar çalar, ikisi üst üste binmez. Bekleme bitince parmak kutucuktaysa yeni desen çalar, "
+    "dışarıdaysa çalmaz. Çift darbe 80 ms + 50 ms = 130 ms'de bir.",
     "cue_rearm_mm": "Darbe veren çubuk, parmak üst kenarından bu kadar uzaklaşana kadar yeniden darbe vermez. "
     "Kenarda titreyen parmak art arda darbe üretmesin diye.",
-    "cue_corner_mm": "Üst kenar, çubuğun iki yanından bu kadar dışarı uzatılmış sayılır; köşeden çapraz geçiş "
+    "cue_corner_mm": "Sadece line bölgesinde. Üst kenar, çubuğun iki yanından bu kadar dışarı uzatılmış sayılır; köşeden çapraz geçiş "
     "de darbe verir.",
     "cue_jump_mm": "İki örnek arasındaki adım bundan uzunsa parmak kalkıp yeniden konmuş sayılır, geçiş sayılmaz.",
     "cue_min_interval_ms": "İki darbe arasındaki en kısa süre (tek haptuatör var). Aşağıdaki darbe deseninin "
@@ -507,6 +529,11 @@ class LauncherApp:
             ttk.Combobox(parent, textvariable=var, values=CUE_CONNECTION_CHOICES, state="readonly", width=22).grid(
                 row=row, column=1, sticky="w", pady=(6, 0)
             )
+        elif kind in CUE_BOX_CHOICES:
+            var = tk.StringVar()
+            ttk.Combobox(parent, textvariable=var, values=CUE_BOX_CHOICES[kind], state="readonly", width=22).grid(
+                row=row, column=1, sticky="w", pady=(6, 0)
+            )
         elif kind == "noise_type":
             var = tk.StringVar()
             ttk.Combobox(parent, textvariable=var, values=NOISE_TYPE_CHOICES, state="readonly", width=22).grid(
@@ -564,7 +591,7 @@ class LauncherApp:
             raw = var.get()
             if kind == "bool":
                 kwargs[attr] = bool(raw)
-            elif kind in ("str", "mode", "hand", "cue_connection", "noise_type"):
+            elif kind in ("str", "mode", "hand", "cue_connection", "noise_type", *CUE_BOX_CHOICES):
                 kwargs[attr] = str(raw).strip()
             elif kind == "optional_int":
                 text = str(raw).strip()

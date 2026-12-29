@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import render_logic as rl
 from .calibration import DisplayCalibration
-from .config import ExperimentConfig
+from .config import ExperimentConfig, cue_pattern_total_ms
 from .cue_link import CueRecord, message_for
 from .signal_scheduler import SignalScheduler, WriteRecord
 
@@ -37,6 +37,33 @@ def use_cue_link(link: CueLink | None) -> None:
     """The link every following trial sends its top-edge cues to; None when the session has none."""
     global CUE_LINK
     CUE_LINK = link
+
+
+def cue_lockout_ms(cfg: ExperimentConfig) -> float:
+    """How long after a box pattern starts before the next may: the pattern, then cue_box_rest_ms (Ada, 29 Dec)."""
+    pattern_ms = cue_pattern_total_ms(cfg.cue_pulse_count, cfg.cue_pulse_ms, cfg.cue_gap_ms)
+    return max(pattern_ms + cfg.cue_box_rest_ms, cfg.cue_min_interval_ms)
+
+
+def cue_for(cfg: ExperimentConfig, bars) -> rl.TopEdgeCue | rl.TopBoxCue:
+    """The top-edge cue the settings ask for: the box at the bar's top (default) or the line crossing."""
+    if cfg.cue_zone == "box":
+        return rl.TopBoxCue(
+            bars,
+            height_mm=cfg.cue_box_mm,
+            place=cfg.cue_box_place,
+            play=cfg.cue_box_play,
+            lockout_s=cue_lockout_ms(cfg) / 1000.0,
+            rearm_mm=cfg.cue_rearm_mm,
+            jump_mm=cfg.cue_jump_mm,
+        )
+    return rl.TopEdgeCue(
+        bars,
+        rearm_mm=cfg.cue_rearm_mm,
+        corner_mm=cfg.cue_corner_mm,
+        jump_mm=cfg.cue_jump_mm,
+        min_interval_s=cfg.cue_min_interval_ms / 1000.0,
+    )
 
 
 @dataclass(frozen=True)
@@ -78,17 +105,7 @@ class TrialRenderer:
         self._start_afresh()
         # The Haptuator cue: a pulse when the finger crosses a bar's top edge, sent to the ESP32 (cue_link.py).
         self._link = CUE_LINK
-        self._cue = (
-            rl.TopEdgeCue(
-                self._nominal,
-                rearm_mm=cfg.cue_rearm_mm,
-                corner_mm=cfg.cue_corner_mm,
-                jump_mm=cfg.cue_jump_mm,
-                min_interval_s=cfg.cue_min_interval_ms / 1000.0,
-            )
-            if cfg.cue_enabled
-            else None
-        )
+        self._cue = cue_for(cfg, self._nominal) if cfg.cue_enabled else None
         # The distance vibration: its level follows the finger's distance to the nearest bar (same link).
         self._distance = (
             rl.DistanceVibration(

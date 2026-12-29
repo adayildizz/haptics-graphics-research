@@ -37,8 +37,11 @@ REPLY_TIMEOUT_S = 0.5  # USB: how long to wait for the ESP32's answer to a PATTE
 
 
 def message_for(bar: str, direction: str) -> str:
-    """The text the ESP32 expects for a top-edge crossing: ENTER_LEFT, EXIT_LEFT, ENTER_RIGHT or EXIT_RIGHT."""
-    verb = {"entering": "ENTER", "leaving": "EXIT"}[direction]
+    """The text the ESP32 expects for a top-edge crossing: ENTER_LEFT, EXIT_LEFT, ENTER_RIGHT or EXIT_RIGHT.
+
+    The box cue's repeats ("inside") play as ENTER: the finger is in the bar's top box.
+    """
+    verb = {"entering": "ENTER", "inside": "ENTER", "leaving": "EXIT"}[direction]
     return f"{verb}_{bar.upper()}"
 
 

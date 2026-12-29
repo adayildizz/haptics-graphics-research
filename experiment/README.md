@@ -857,6 +857,24 @@ can be evaluated before real participant traces are available. Pass
 
 #### Top-edge cue (Haptuator)
 
+**The box (the professor, 29 Dec; the default, `cue_zone: box`).** The cue now
+plays in a box as wide as the bar and `cue_box_mm` = 20 mm tall at its top
+(`cue_box_place`: `inside`, the bar's top 20 mm, by default; `above` or
+`centered`). The decision is `TopBoxCue` in `render_logic.py`. With
+`cue_box_play: repeat` (the default) the pulse pattern plays as soon as the
+finger gets into the box, and again and again while it stays there; out of the
+box, or with the finger lifted, nothing new starts. `enter` plays it once per
+entry instead. After each pattern nothing new is sent for the pattern's length
+and `cue_box_rest_ms` (50 ms; never less than `cue_min_interval_ms`): a pattern
+always plays to its end and two never run into each other, however fast the
+finger goes in and out (Ada, 29 Dec). An entry during that time is not kept for
+later; when it is over, a pattern starts only if the finger is in a box then.
+The time is shared by both bars (one Haptuator). The ESP32 gets `ENTER_LEFT` or
+`ENTER_RIGHT` for every pattern, so the firmware is unchanged. Each pattern is a
+`cue_crossing` event, direction `entering` (first in the box) or `inside` (a
+repeat); an entry held back is one with outcome `interval`. `cue_zone: line`
+keeps the earlier cue, described below.
+
 A short vibration pulse on the Haptuator Mark II when the finger crosses a
 bar's top edge, entering or leaving. The decision is `TopEdgeCue` in
 `render_logic.py`. With `cue_enabled` set, every trial runs it and sends each

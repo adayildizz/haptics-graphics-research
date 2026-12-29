@@ -355,6 +355,133 @@ class TopEdgeCue:
         return sorted(found, key=lambda crossing: crossing[0])
 
 
+CUE_BOX_PLACES = ("inside", "above", "centered")
+CUE_BOX_PLAYS = ("repeat", "enter")
+
+
+def cue_box(bar: Rect, height_mm: float, place: str) -> Rect:
+    """The top-edge cue box of a bar (the professor, 29 Dec): as wide as the bar, ``height_mm`` tall, at its top.
+
+    inside: the top ``height_mm`` of the bar (never taller than the bar); above: just over the top edge; centered: half
+    above and half below it.
+    """
+    if place == "inside":
+        top, bottom = bar.y_top, min(bar.y_top + height_mm, bar.y_bottom)
+    elif place == "above":
+        top, bottom = bar.y_top - height_mm, bar.y_top
+    elif place == "centered":
+        top, bottom = bar.y_top - height_mm / 2.0, bar.y_top + height_mm / 2.0
+    else:
+        raise ValueError(f"place must be one of {CUE_BOX_PLACES}, not {place!r}")
+    return Rect(bar.name, bar.x0, bar.x1, top, bottom)
+
+
+class TopBoxCue:
+    """The top-edge cue as a box (the professor, 29 Dec): pulses while the finger is in a box at a bar's top.
+
+    Same interface as ``TopEdgeCue``, so the renderer and the trace treat both alike. The pulse pattern takes
+    ``lockout_s`` (the pattern itself and a short rest after it); nothing is sent before that time is over, so a pattern
+    always plays to its end and two never run into each other, however fast the finger goes in and out (Ada, 29 Dec).
+    The ESP32 would otherwise queue a second message and play it right after the first.
+
+    play "repeat": a pattern whenever the lockout is over and the finger is in a box: at once on getting in, then
+    again and again while it stays; out of the box, nothing new starts. An entry during the lockout is not kept for
+    later: when the lockout ends, only where the finger is then counts. One lockout for both bars (one actuator).
+    play "enter": one pattern on getting into a box; that box pulses again only once the finger has been
+    ``rearm_mm`` away from it, and only through a real entry (not a touchdown or a jump, see ``jump_mm``).
+
+    Each pattern is a TopCrossing: direction "entering" for the first one in the box, "inside" for a repeat;
+    y_cross_mm is the box's top and late_mm how deep the finger is in the box. An entry that the lockout held back is
+    a crossing with outcome "interval".
+    """
+
+    def __init__(
+        self,
+        bars: Sequence[Rect],
+        *,
+        height_mm: float = 20.0,
+        place: str = "inside",
+        play: str = "repeat",
+        lockout_s: float = 0.13,
+        rearm_mm: float = 3.0,
+        jump_mm: float = 20.0,
+    ) -> None:
+        if lockout_s <= 0.0:
+            raise ValueError("lockout_s must be positive: one actuator plays one pattern at a time")
+        if height_mm <= 0.0:
+            raise ValueError("height_mm must be positive")
+        if play not in CUE_BOX_PLAYS:
+            raise ValueError(f"play must be one of {CUE_BOX_PLAYS}, not {play!r}")
+        self.bars = tuple(bars)
+        self.boxes = tuple(cue_box(bar, height_mm, place) for bar in self.bars)
+        self.play = play
+        self.lockout_s = lockout_s
+        self.rearm_mm = rearm_mm
+        self.jump_mm = jump_mm
+        self.armed = {bar.name: False for bar in self.bars}
+        self.crossings: tuple[TopCrossing, ...] = ()
+        self.jumped = False
+        self.inside: str | None = None  # the box the finger is in, while it is down
+        self._previous: Sample | None = None
+        self._last_pulse_s = -math.inf
+
+    def box_at(self, x_mm: float, y_mm: float) -> Rect | None:
+        for box in self.boxes:
+            if box.contains(x_mm, y_mm):
+                return box
+        return None
+
+    def step(self, sample: Sample, down: bool = True) -> TopCrossing | None:
+        """The pattern to start at this sample, if any; ``down`` is whether the finger is on the glass."""
+        previous, self._previous = self._previous, sample if down else None
+        self.crossings, self.jumped = (), False
+        if not down:
+            self.inside = None
+            return None
+        touchdown = previous is None
+        if not touchdown:
+            self.jumped = math.hypot(sample.x_mm - previous.x_mm, sample.y_mm - previous.y_mm) > self.jump_mm
+        box = self.box_at(sample.x_mm, sample.y_mm)
+        was_inside, self.inside = self.inside, box.name if box is not None else None
+        if touchdown or self.jumped:
+            for other in self.boxes:
+                self.armed[other.name] = self._far(sample, other)
+        pulse = None
+        if box is not None:
+            entering = box.name != was_inside
+            free = sample.t_s - self._last_pulse_s >= self.lockout_s
+            if self.play == "enter":
+                wanted = entering and not (touchdown or self.jumped) and self.armed[box.name]
+            else:
+                wanted = entering or free
+            if wanted:
+                crossing = TopCrossing(
+                    sample.t_s,
+                    box.name,
+                    CUE_DIRECTIONS[0] if entering else "inside",
+                    sample.t_s,
+                    sample.x_mm,
+                    box.y_top,
+                    sample.y_mm - box.y_top,
+                    "pulse" if free else "interval",
+                    self.jumped,
+                )
+                self.crossings = (crossing,)
+                if free:
+                    pulse = crossing
+                    self._last_pulse_s = sample.t_s
+                    self.armed[box.name] = False
+        for other in self.boxes:
+            if other is not box:
+                self.armed[other.name] = self.armed[other.name] or self._far(sample, other)
+        return pulse
+
+    def _far(self, sample: Sample, box: Rect) -> bool:
+        dx = max(box.x0 - sample.x_mm, 0.0, sample.x_mm - box.x1)
+        dy = max(box.y_top - sample.y_mm, 0.0, sample.y_mm - box.y_bottom)
+        return math.hypot(dx, dy) >= self.rearm_mm
+
+
 def distance_to_bars(bars: Sequence[Rect], x_mm: float, y_mm: float) -> float:
     """Shortest distance from the finger to the nearest bar's rectangle, in mm; 0 inside one (distance vibration)."""
 

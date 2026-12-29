@@ -376,7 +376,7 @@ def test_a_top_edge_crossing_down_and_up_sends_enter_and_exit(monkeypatch):
     monkeypatch.setattr(trial_render, "CUE_LINK", link)
     # From 15 mm above the left bar's top edge down into the bar, then back up.
     scenario = dict(path=polyline([(0, 72, 120), (20, 72, 140), (40, 72, 120)], 41), end="left")
-    _, attempt, _, _ = run_scripted_trial(config(cue_enabled=True), CALIBRATION, SPEC, scenario)
+    _, attempt, _, _ = run_scripted_trial(config(cue_enabled=True, cue_zone="line"), CALIBRATION, SPEC, scenario)
     assert link.sent == ["ENTER_LEFT", "EXIT_LEFT"]
     crossings = [payload for _, kind, payload in attempt.events if kind == "cue_crossing"]
     assert [(c["bar"], c["direction"], c["outcome"]) for c in crossings] == [
@@ -388,11 +388,22 @@ def test_a_top_edge_crossing_down_and_up_sends_enter_and_exit(monkeypatch):
     assert all(s["write_end_us"] >= s["write_start_us"] >= s["queued_us"] for s in sent)
 
 
+def test_the_box_cue_plays_enter_while_the_finger_is_in_the_bars_top(monkeypatch):
+    link = FakeLink()
+    monkeypatch.setattr(trial_render, "CUE_LINK", link)
+    # The same path into the left bar and back: by default the cue is the box at the bar's top (the professor, 29 Dec).
+    scenario = dict(path=polyline([(0, 72, 120), (20, 72, 140), (40, 72, 120)], 41), end="left")
+    _, attempt, _, _ = run_scripted_trial(config(cue_enabled=True), CALIBRATION, SPEC, scenario)
+    assert link.sent and set(link.sent) == {"ENTER_LEFT"}
+    crossings = [payload for _, kind, payload in attempt.events if kind == "cue_crossing"]
+    assert crossings[0]["direction"] == "entering" and crossings[0]["outcome"] == "pulse"
+
+
 def test_leaving_a_bar_through_its_side_sends_nothing(monkeypatch):
     link = FakeLink()
     monkeypatch.setattr(trial_render, "CUE_LINK", link)
     scenario = dict(path=polyline([(0, 72, 140), (20, 90, 140)], 21), end="left")
-    _, attempt, _, _ = run_scripted_trial(config(cue_enabled=True), CALIBRATION, SPEC, scenario)
+    _, attempt, _, _ = run_scripted_trial(config(cue_enabled=True, cue_zone="line"), CALIBRATION, SPEC, scenario)
     assert link.sent == []
     assert not [kind for _, kind, _ in attempt.events if kind.startswith("cue_")]
 

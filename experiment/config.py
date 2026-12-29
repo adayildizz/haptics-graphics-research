@@ -177,6 +177,14 @@ class ExperimentConfig:
     cue_connection: str = "usb"  # "usb" (the cable) | "bluetooth"
     cue_port: str = "auto"  # USB: the serial port, e.g. "COM5", or "auto" to find the ESP32
     cue_device_name: str = "EA-CUE"  # Bluetooth: the ESP32's name
+    # Where the cue plays (the professor, 29 Dec): "box", a box as wide as the bar and cue_box_mm tall at its top, where
+    # the pattern repeats while the finger is in it; or "line", the earlier pulse on crossing the top edge.
+    cue_zone: str = "box"
+    cue_box_mm: float = 20.0
+    cue_box_place: str = "inside"  # inside: the bar's top cue_box_mm | above: over the top edge | centered: half each
+    cue_box_play: str = "repeat"  # repeat: again and again while inside | enter: once on getting in
+    # After each pattern, this long with nothing new: a pattern always plays to its end and two never touch (Ada, 29 Dec).
+    cue_box_rest_ms: float = 50.0
     cue_rearm_mm: float = 3.0
     cue_corner_mm: float = 1.0
     cue_jump_mm: float = 20.0
@@ -292,6 +300,16 @@ class ExperimentConfig:
             raise ValueError("cue_port must not be empty for a USB cue: a port name such as COM5, or 'auto'")
         if self.uses_esp32 and self.cue_connection == "bluetooth" and not self.cue_device_name.strip():
             raise ValueError("cue_device_name must not be empty for a Bluetooth cue")
+        if self.cue_zone not in ("box", "line"):
+            raise ValueError("cue_zone must be 'box' or 'line'")
+        if self.cue_box_mm <= 0:
+            raise ValueError("cue_box_mm must be > 0")
+        if self.cue_box_place not in ("inside", "above", "centered"):
+            raise ValueError("cue_box_place must be 'inside', 'above' or 'centered'")
+        if self.cue_box_play not in ("repeat", "enter"):
+            raise ValueError("cue_box_play must be 'repeat' or 'enter'")
+        if not 0 <= self.cue_box_rest_ms <= 1000:
+            raise ValueError("cue_box_rest_ms must be 0-1000 ms")
         if self.cue_rearm_mm < 0 or self.cue_corner_mm < 0:
             raise ValueError("cue_rearm_mm and cue_corner_mm must be >= 0")
         if self.cue_jump_mm <= 0:
