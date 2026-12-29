@@ -42,15 +42,6 @@ def message_for(bar: str, direction: str) -> str:
     return f"{verb}_{bar.upper()}"
 
 
-def guide_message(direction: str, flip: bool = False) -> str:
-    """The text for a guidance pull: GUIDE_LEFT or GUIDE_RIGHT (swapped with ``flip``, config.guidance_flip)."""
-    if direction not in ("left", "right"):
-        raise ValueError(f"direction must be 'left' or 'right', got {direction!r}")
-    if flip:
-        direction = "right" if direction == "left" else "left"
-    return f"GUIDE_{direction.upper()}"
-
-
 @dataclass(frozen=True)
 class CuePattern:
     """The pulse pattern the ESP32 plays for each cue; checked against the firmware's limits (config.CUE_*)."""
@@ -168,37 +159,15 @@ class PatternStatus:
 
 
 def is_pattern_reply(line: str) -> bool:
-    """Whether a line from the ESP32 answers a PATTERN or GUIDE_PRESET line (OK / ERROR, or old firmware's
-    "ignored")."""
+    """Whether a line from the ESP32 answers a PATTERN line (OK / ERROR, or old firmware's "ignored")."""
     return line.startswith(
         (
             "PATTERN OK",
             "PATTERN ERROR",
             'ignored (usb): "PATTERN',
             "ignored (usb): line too long",
-            "GUIDE_PRESET OK",
-            "GUIDE_PRESET ERROR",
-            'ignored (usb): "GUIDE_PRESET',
         )
     )
-
-
-def guide_preset_line(preset: int) -> str:
-    """The line that chooses the guidance pull's waveform (config.guidance_preset)."""
-    return f"GUIDE_PRESET {int(preset)}"
-
-
-def parse_guide_preset_reply(reply: str | None, preset: int, reads_replies: bool = True) -> str:
-    """What became of a GUIDE_PRESET line, as one of the PATTERN_* states."""
-    if not reads_replies:
-        return PATTERN_UNCHECKED
-    if reply is None:
-        return PATTERN_NO_REPLY
-    if reply.startswith("ignored"):
-        return PATTERN_IGNORED  # firmware from before 21 Dec: it plays its only waveform, the 50 Hz ramp
-    if reply == f"GUIDE_PRESET OK {int(preset)}":
-        return PATTERN_CONFIRMED
-    return PATTERN_ERROR
 
 
 def parse_pattern_reply(reply: str | None, sent: CuePattern) -> PatternStatus:
@@ -497,12 +466,9 @@ class CueLink:
         retry_s: float = RETRY_S,
         max_age_s: float = MAX_AGE_S,
         reply_timeout_s: float = REPLY_TIMEOUT_S,
-        guide_preset: int | None = None,
     ) -> None:
         self._transport = transport
         self._pattern = pattern
-        self._guide_preset = guide_preset
-        self.guide_preset_status = PATTERN_NOT_SENT  # one of the PATTERN_* states
         self._retry_s = retry_s
         self._max_age_s = max_age_s
         self._reply_timeout_s = reply_timeout_s
@@ -641,14 +607,6 @@ class CueLink:
         with self._cond:
             self._pattern_log.append(entry)
         self.pattern_status = status
-        if self._guide_preset is not None:
-            # The guidance waveform, right after the pattern and before any message (sessions with guidance only).
-            line = guide_preset_line(self._guide_preset)
-            reply = await self._transport.send_pattern(f"{line}\n".encode("ascii"), self._reply_timeout_s)
-            state = parse_guide_preset_reply(reply, self._guide_preset, self._transport.reads_replies)
-            with self._cond:
-                self._pattern_log.append({"line": line, "state": state, "detail": reply or "", "at_s": time.perf_counter()})
-            self.guide_preset_status = state
 
     async def _serve(self) -> None:
         stop = asyncio.ensure_future(self._stop.wait())

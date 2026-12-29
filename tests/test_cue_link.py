@@ -773,39 +773,8 @@ def test_auto_connects_to_a_board_behind_a_usb_serial_chip(monkeypatch, make_lin
     assert opened[1].written[0] == b"PING\n"  # waited for the board before anything else
 
 
-def test_a_session_with_guidance_chooses_the_waveform_after_the_pattern(make_link):
-    """GUIDE_PRESET (21 Dec firmware) follows the PATTERN line, before any message; its answer is kept."""
-
-    def reply(data: bytes) -> str:
-        if data.startswith(b"GUIDE_PRESET"):
-            return f"GUIDE_PRESET OK {data.split()[1].decode()}"
-        return firmware_reply(data)
-
-    transport = FakeTransport(reply=reply)
-    link = make_link(transport, pattern=DEFAULT_PATTERN, guide_preset=5)
-    wait_until(lambda: link.connected)
-    assert transport.written == [b"PATTERN 200 2 25 30 0.2\n", b"GUIDE_PRESET 5\n"]
-    assert link.guide_preset_status == "confirmed"
-    assert [entry["line"] for entry in link.pattern_log()] == ["PATTERN 200 2 25 30 0.2", "GUIDE_PRESET 5"]
-
-
-def test_older_firmware_ignoring_the_waveform_is_reported(make_link):
-    from experiment.cue_link import parse_guide_preset_reply
-
-    assert parse_guide_preset_reply('ignored (usb): "GUIDE_PRESET 3"', 3) == "ignored"
-    assert parse_guide_preset_reply("GUIDE_PRESET ERROR expected a whole number 0-8", 3) == "error"
-    assert parse_guide_preset_reply(None, 3) == "no reply"
-    assert parse_guide_preset_reply(None, 3, reads_replies=False) == "unchecked"
-    transport = FakeTransport()  # answers the pattern only
-    link = make_link(transport, pattern=DEFAULT_PATTERN)  # no guidance: no GUIDE_PRESET line
+def test_a_session_sends_only_the_pattern_before_any_message(make_link):
+    transport = FakeTransport()
+    link = make_link(transport, pattern=DEFAULT_PATTERN)
     wait_until(lambda: link.connected)
     assert transport.written == [b"PATTERN 200 2 25 30 0.2\n"]
-
-
-def test_the_guidance_preset_is_one_of_the_firmwares_ten():
-    # 9 is the friend's sketch as it is (the fixed mode); 0-8 are the pilot's tug trains.
-    assert config().guidance_preset == 9
-    config(guidance_preset=0)
-    config(guidance_preset=8)
-    with pytest.raises(ValueError, match="guidance_preset"):
-        config(guidance_preset=10)

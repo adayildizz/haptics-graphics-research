@@ -21,25 +21,6 @@ CARRIER_FREQUENCY = 125       # Hz
 PEAK_VOLTAGE = 4.0            # Vpp, before external amplification
 MIN_VOLTAGE = 0.0             # V when the electroadhesion signal is off
 DISABLE_OUTPUT_WHEN_OFF = True
-GUIDANCE_PRESETS = 10  # firmware/esp32_cue: GUIDE_PRESETS
-GUIDANCE_FIXED_PRESET = 9  # the lab guidance sketch as it is: "fixed" mode, and every real session
-GUIDANCE_TUNABLE_PRESETS = 9  # 0-8: the pilot's tug trains ("tunable" mode: the launcher's bar and the keys 0-8)
-# The presets (firmware GUIDE[], 21 Dec: every pull a train of tugs, made to feel clearly left or right): short names
-# for the launcher and the operator's screen, and each pull's total length (tugs and gaps), which is how long a
-# GUIDE_STOP can still end it.
-GUIDANCE_PRESET_NAMES = (
-    "50 Hz, 0,20 V, 3 çekiş (referans)",
-    "50 Hz, 2× güç, 3 çekiş",
-    "40 Hz, 2× güç, 3 çekiş",
-    "30 Hz, 2× güç, 3 çekiş",
-    "50 Hz keskin basamak, 2× güç",
-    "40 Hz, 2× güç, 5 hızlı çekiş",
-    "40 Hz, 2× güç, 2 uzun çekiş",
-    "75 Hz + harmonik 90°, 2× güç",
-    "50 Hz, 3× güç, 3 çekiş (tavan)",
-    "arkadaşın kodu: 75 Hz, kesintisiz 240 ms",
-)
-GUIDANCE_PRESET_MS = (340, 340, 325, 400, 340, 410, 380, 340, 340, 240)
 OFFSET_V = 0
 WAVE_SQUARE = "SQU"
 VISA_ADDRESS = "TCPIP0::169.254.2.20::inst0::INSTR"
@@ -208,20 +189,13 @@ class ExperimentConfig:
     cue_amplitude: float = 0.20  # fraction of the amplifier's full scale, at most CUE_AMPLITUDE_MAX
     cue_decay_ms: float = 0.0  # 0: flat bursts; above 0: decaying click (CUE_SHAPES["click"]); needs new firmware
 
-    # Guidance back to the bars (Ada, 21 Dec; the lab's other "hybrid" sketch): when the finger is more than
-    # guidance_threshold_mm to the side of both bars, the Haptuator on the wristband plays an asymmetric "pull"
-    # towards the nearest bar (GUIDE_LEFT / GUIDE_RIGHT to the ESP32). Same link as the top-edge cue.
-    guidance_enabled: bool = False
-    # Hybrid guidance: with guidance_enabled, guidance is on in a random half of the trials, balanced per level and
-    # reference side like cue_hybrid (the top-edge cue stays on in every trial); each trial's guidance_on is logged.
-    guidance_hybrid: bool = False
-    guidance_threshold_mm: float = 10.0  # sideways distance from the nearest bar's column before a pull
-    guidance_dead_zone_mm: float = 5.0  # no pull this close to the middle of the gap, where "nearest" flips
-    guidance_min_interval_ms: float = 1200.0  # between two pulls (the other sketch's cooldown)
-    guidance_flip: bool = False  # swap left and right, if the pull is felt the wrong way round on the wrist
-    # The pull (firmware GUIDE[], GUIDE_PRESET): 9, the default, is the lab guidance sketch as it is ("ayarlamasız");
-    # 0-8 are the pilot's tug trains ("ayarlamalı": the launcher's bar and, live, the keys 0-8).
-    guidance_preset: int = GUIDANCE_FIXED_PRESET
+    # Distance vibration (Ada, 29 Dec; the lab's BarDistance sketch): while the finger is on the glass, the Haptuator on
+    # the wristband plays a continuous 200 Hz vibration whose level follows the finger's distance to the nearest bar:
+    # none inside a bar, growing with the distance, full from distance_full_mm on. Same link as the top-edge cue.
+    # On or off for the whole session (the launcher's checkbox), in either condition.
+    distance_vibration: bool = False
+    distance_full_mm: float = 100.0  # the distance at which the vibration is full (0.20 V rms in the firmware)
+    distance_send_ms: float = 30.0  # at most this often a new distance to the ESP32 (it mutes after 300 ms without)
 
     @property
     def is_pilot(self) -> bool:
@@ -232,8 +206,8 @@ class ExperimentConfig:
 
     @property
     def uses_esp32(self) -> bool:
-        """Whether the session talks to the ESP32: for the top-edge cue, the guidance, or both (one link)."""
-        return self.cue_enabled or self.guidance_enabled
+        """Whether the session talks to the ESP32: for the top-edge cue, the distance vibration, or both (one link)."""
+        return self.cue_enabled or self.distance_vibration
 
     # Hardware
     carrier_freq_hz: float = 125.0
@@ -308,14 +282,10 @@ class ExperimentConfig:
             )
         if self.cue_connection not in ("usb", "bluetooth"):
             raise ValueError("cue_connection must be 'usb' or 'bluetooth'")
-        if self.guidance_hybrid and not self.guidance_enabled:
-            raise ValueError("guidance_hybrid needs guidance_enabled: true (guidance is on in half of the trials)")
-        if self.guidance_hybrid and self.cue_hybrid:
-            raise ValueError("cue_hybrid and guidance_hybrid cannot both be on: one thing varies per trial")
-        if not 0 <= self.guidance_preset < GUIDANCE_PRESETS:
-            raise ValueError(f"guidance_preset must be 0-{GUIDANCE_PRESETS - 1} (the firmware's presets)")
-        if self.guidance_threshold_mm <= 0 or self.guidance_dead_zone_mm < 0 or self.guidance_min_interval_ms <= 0:
-            raise ValueError("guidance_threshold_mm and guidance_min_interval_ms must be > 0, guidance_dead_zone_mm >= 0")
+        if self.distance_full_mm <= 0:
+            raise ValueError("distance_full_mm must be > 0")
+        if not 10.0 <= self.distance_send_ms <= 200.0:
+            raise ValueError("distance_send_ms must be 10-200 ms (the ESP32 mutes after 300 ms without a distance)")
         if self.cue_hybrid and not self.cue_enabled:
             raise ValueError("cue_hybrid needs cue_enabled: true (the cue is on in half of the trials)")
         if self.uses_esp32 and self.cue_connection == "usb" and not self.cue_port.strip():
@@ -381,6 +351,14 @@ REMOVED_KEYS = frozenset(
         "predict_horizon_max_ms",
         "predict_min_speed_mm_s",
         "latency_compensation_ms",
+        # The guidance pulls (21 Dec), replaced by the distance vibration (29 Dec).
+        "guidance_enabled",
+        "guidance_hybrid",
+        "guidance_threshold_mm",
+        "guidance_dead_zone_mm",
+        "guidance_min_interval_ms",
+        "guidance_flip",
+        "guidance_preset",
     }
 )
 

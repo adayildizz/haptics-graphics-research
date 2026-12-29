@@ -182,7 +182,7 @@ def draw_trial(
     counter = trial_counter_text(is_practice, trial_index, total_trials)
     info = body_font.render(f"{counter}   ·   bar {bar_width_mm:g} mm", True, MUTED)
     screen.blit(info, info.get_rect(midleft=(30, header_y)))
-    if status:  # an operator's line under the header (a pilot's live guidance waveform)
+    if status:  # an operator's line under the header (none at the moment; kept for pilot notes)
         line = body_font.render(status, True, PILOT_TEXT if "PILOT" in status else MUTED)
         screen.blit(line, line.get_rect(midleft=(30, header_y + 34)))
 

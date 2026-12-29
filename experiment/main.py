@@ -254,15 +254,6 @@ def start_force_sensor(screen, force: ForceSession) -> bool:
     return True
 
 
-def _guidance_preset(cfg: ExperimentConfig, spec: TrialSpec):
-    on = cfg.guidance_enabled if spec.guidance_on is None else spec.guidance_on
-    if not on:
-        return ""
-    from . import trial_render
-
-    return trial_render.GUIDE_PRESET if trial_render.GUIDE_PRESET is not None else cfg.guidance_preset
-
-
 def _trial_row(
     session_id: str,
     cfg: ExperimentConfig,
@@ -303,10 +294,8 @@ def _trial_row(
         "practice_round": practice_round,
         # 1/0: the top-edge cue was on/off in this trial; set from the session in ea/cue, per trial in hybrid.
         "cue_on": int(cfg.cue_enabled if spec.cue_on is None else spec.cue_on),
-        # 1/0: the pull back to the bars was on/off in this trial; per trial in hybrid guidance.
-        "guidance_on": int(cfg.guidance_enabled if spec.guidance_on is None else spec.guidance_on),
-        # The waveform the pulls used (at the trial's end; a pilot may change it live): blank without guidance.
-        "guidance_preset": _guidance_preset(cfg, spec),
+        # 1/0: the distance vibration was on/off (the whole session: the launcher's checkbox).
+        "distance_vibration": int(cfg.distance_vibration),
         "response_time_s": f"{(result.response_time_s if answered else result.elapsed_s):.4f}",
         "passes": result.passes,
     }
@@ -697,7 +686,7 @@ def run() -> int:
     )
     cue_link = None
     cue_status = ""
-    if cfg.uses_esp32:  # the top-edge cue, the guidance, or both: one link to the ESP32
+    if cfg.uses_esp32:  # the top-edge cue, the distance vibration, or both: one link to the ESP32
         from .cue_link import CueLink, CuePattern, describe, transport_for
 
         where = describe(cfg.cue_connection, cfg.cue_port, cfg.cue_device_name)
@@ -706,10 +695,8 @@ def run() -> int:
         cue_link = CueLink(
             transport_for(cfg.cue_connection, cfg.cue_port, cfg.cue_device_name),
             pattern=pattern,
-            guide_preset=cfg.guidance_preset if cfg.guidance_enabled else None,
         ).start()
         trial_render.use_cue_link(cue_link)
-        trial_render.use_guide_preset(cfg.guidance_preset if cfg.guidance_enabled else None)
         # The link keeps trying in the background; a session that starts without it runs on with EA only. It sends
         # the pattern first on every connection, so once connected, pattern_status is that connection's answer.
         # The start screen gives the cue its own line; the console says more.
@@ -719,12 +706,8 @@ def run() -> int:
             print(f"Haptuator cue: connected over {where}. Pattern {pattern.long()}: {status.explanation()}.")
             if not status.confirmed:
                 print(f"WARNING: the Haptuator cue pattern is not confirmed ({pattern.line}).")
-            if cfg.guidance_enabled:
-                preset_state = cue_link.guide_preset_status
-                cue_status += f"\nGuidance: waveform {cfg.guidance_preset} - {preset_state}."
-                print(f"Guidance waveform {cfg.guidance_preset}: {preset_state}.")
-                if preset_state != "confirmed":
-                    print("WARNING: the guidance waveform is not confirmed (firmware from before 21 Dec plays 0).")
+            if cfg.distance_vibration:
+                cue_status += f"\nDistance vibration: on (full from {cfg.distance_full_mm:g} mm)."
         else:
             cue_status = f"\nCue: NOT connected! Pattern {pattern.short()} is sent when it connects."
             print(f"WARNING: Haptuator cue not connected ({cue_link.last_error or 'timed out'}); still trying.")
@@ -794,7 +777,6 @@ def run() -> int:
         signal.close()
         if cue_link is not None:
             trial_render.use_cue_link(None)
-            trial_render.use_guide_preset(None)
             cue_link.close()
             if trace_recorder is not None:  # again, with any reconnection during the session
                 trace_recorder.set_metadata("cue_pattern_log", json.dumps(cue_link.pattern_log()))

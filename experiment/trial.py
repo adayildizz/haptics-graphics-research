@@ -14,11 +14,9 @@ from . import audio_cues, display, masking_noise
 from .calibration import DisplayCalibration
 from .config import ExperimentConfig
 from .constant_stimuli import TrialSpec
-from .config import GUIDANCE_FIXED_PRESET, GUIDANCE_PRESET_NAMES
-from .input_keys import OPERATOR_PAUSE, guide_preset_for_key, is_exit_key, is_pause_key, response_for_key
+from .input_keys import OPERATOR_PAUSE, is_exit_key, is_pause_key, response_for_key
 from .signal_scheduler import SignalScheduler
 from .trace_store import CursorSample
-from . import trial_render
 from .trial_render import TrialRenderer
 
 if TYPE_CHECKING:
@@ -155,12 +153,8 @@ def _run_trial(
     is for the operator; the spoken one is the feedback the participant
     actually gets. It is expected to block until the word has been said.
     """
-    # Pilots only: the top-row digits 0-8 change the guidance waveform live (the numpad's 4 and 6 stay answers).
-    live_presets = cfg.is_pilot and cfg.guidance_enabled and cfg.guidance_preset != GUIDANCE_FIXED_PRESET
     if spec.cue_on is not None:  # hybrid session: this trial's own cue setting
         cfg = replace(cfg, cue_enabled=spec.cue_on, cue_hybrid=False)
-    if spec.guidance_on is not None:  # hybrid guidance: this trial's own guidance setting
-        cfg = replace(cfg, guidance_enabled=spec.guidance_on, guidance_hybrid=False)
     comparison_side = "right" if spec.reference_side == "left" else "left"
     left_is_comparison = comparison_side == "left"
     layout = display.make_trial_layout(
@@ -180,10 +174,6 @@ def _run_trial(
         trace_attempt.set_trial_start(trial_start)
         if spec.cue_on is not None:
             trace_attempt.add_event(t_us=0, event_type="cue_condition", payload={"cue_on": spec.cue_on})
-        if spec.guidance_on is not None:
-            trace_attempt.add_event(
-                t_us=0, event_type="guidance_condition", payload={"guidance_on": spec.guidance_on}
-            )
     last_pos = pygame.mouse.get_pos()
     # The touch frame reports a finger on the glass as the left mouse button held down.
     contact = bool(pygame.mouse.get_pressed()[0])
@@ -235,18 +225,6 @@ def _run_trial(
                     return aborted("exit_key", now)
                 if is_pause_key(event.key, pygame):
                     OPERATOR_PAUSE.toggle()  # held before the next trial (main.pause_if_asked); this one goes on
-                    continue
-                preset = guide_preset_for_key(event.key, pygame)
-                if preset is not None:
-                    if live_presets:
-                        trial_render.change_guide_preset(preset, now)
-                        print(f"Guidance waveform {preset}: {GUIDANCE_PRESET_NAMES[preset]} (live, pilot).")
-                        if trace_attempt is not None:
-                            trace_attempt.add_event(
-                                t_us=round((now - trial_start) * 1_000_000),
-                                event_type="guidance_preset",
-                                payload={"preset": preset},
-                            )
                     continue
                 response = response_for_key(event.key, pygame)
                 if response is not None:
@@ -391,12 +369,6 @@ def _run_trial(
             touch_pos=pos,
             remaining_time_s=max(0.0, cfg.response_timeout_s - elapsed_trial_s),
             total_trials=total_trials,
-            status=(
-                f"PILOT  waveform {trial_render.GUIDE_PRESET}: {GUIDANCE_PRESET_NAMES[trial_render.GUIDE_PRESET]}"
-                f"{'' if cfg.guidance_enabled else ' (off this trial)'}   keys 0-8"
-                if live_presets and trial_render.GUIDE_PRESET is not None
-                else None
-            ),
         )
         pygame.display.flip()
         previous_side = active_side

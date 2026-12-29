@@ -29,7 +29,7 @@ from pathlib import Path
 import yaml
 
 from . import constant_stimuli, data_logger
-from .config import CUE_SHAPES, GUIDANCE_FIXED_PRESET, GUIDANCE_PRESET_NAMES, GUIDANCE_TUNABLE_PRESETS, ExperimentConfig, config_to_dict, load_experiment_config
+from .config import CUE_SHAPES, ExperimentConfig, config_to_dict, load_experiment_config
 from .force_session import cal_file_path
 from .start import (
     ADVANCED_OVERRIDES,
@@ -50,9 +50,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CONDITION_LABELS = {
     "ea": "Sadece EA",
     "cue": "EA + titreşim (üst kenar darbesi)",
-    "guide": "EA + yönlendirme (üst kenar darbesi yok)",
-    "hybrid": "Hibrit (titreşim + rastgele yarısında yönlendirme)",
+    "hybrid": "Hibrit (titreşim rastgele yarısında)",  # cue_hybrid: earlier sessions only, not offered
 }
+LAUNCH_CONDITIONS = ("ea", "cue")  # the launcher's choices
 # The cue's two shapes (config.CUE_SHAPES; Ada, 20 Dec: both tried in the lab). The first is the default.
 CUE_SHAPE_LABELS = {
     "pulses": "Çift darbe (200 Hz, 2 × 25 ms)",
@@ -61,20 +61,9 @@ CUE_SHAPE_LABELS = {
 CUE_SHAPE_SHORT = {"pulses": "çift darbe", "click": "sönümlü tık", "custom": "özel (gelişmiş ayarlar)"}
 NOISE_LABELS = {"white": "beyaz", "brown": "kahverengi (brown)"}
 WITH_CUE = ("cue", "hybrid")  # the conditions with the top-edge cue, where its shape matters
-WITH_GUIDANCE = ("guide", "hybrid")  # the conditions with the guidance pull, where its waveform matters
+DISTANCE_LABEL = "Açık: çubuklardan uzaklaştıkça artan titreşim"
 
 
-# Ada, 21 Dec: we are piloting now, so the tunable waveform mode is open for any participant code. Set this back to
-# False when the pilot ends: the mode is then open only to PILOT/TEST codes or a level set. Either way, choosing a
-# tunable waveform makes the session a pilot (start.session_config: pilot_session, saved under data/pilot/).
-PILOT_OPEN_FOR_ALL = True
-
-
-def guide_bar_open(participant: str, condition: str, level_set: str | None) -> bool:
-    """The waveform bar is for pilots only (Ada, 21 Dec): a guidance condition, and a PILOT/TEST code or a level set
-    (or any code while PILOT_OPEN_FOR_ALL is on)."""
-    pilot = PILOT_OPEN_FOR_ALL or data_logger.is_pilot_code(participant) or level_set is not None
-    return condition in WITH_GUIDANCE and pilot
 HAND_LABELS = {"right": "Sağ el", "left": "Sol el"}
 PARTICIPANT_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -201,7 +190,7 @@ def check_force_card(cfg: ExperimentConfig) -> Check:
 
 
 def check_cue(cfg: ExperimentConfig, ports=None) -> Check:
-    """Whether the ESP32 is on USB (cue, guidance or both). ``ports`` is pyserial's list, for tests."""
+    """Whether the ESP32 is on USB (cue, distance vibration or both). ``ports`` is pyserial's list, for tests."""
     if not cfg.uses_esp32:
         return Check("Titreşim (ESP32)", OK, "Bu koşulda kullanılmıyor.")
     if cfg.cue_connection != "usb":
@@ -328,11 +317,10 @@ def design_summary(cfg: ExperimentConfig) -> str:
     )
     if cfg.cue_enabled:
         text += f"\nTitreşim: {CUE_SHAPE_SHORT[cue_shape_name(cfg)]}, {cue_pattern_text(cfg)}"
-    if cfg.guidance_enabled:
-        half = "rastgele yarısında" if cfg.guidance_hybrid else "her denemede"
+    if cfg.distance_vibration:
         text += (
-            f"\nYönlendirme {half}: eşik {cfg.guidance_threshold_mm:g} mm, "
-            f"ortada ±{cfg.guidance_dead_zone_mm:g} mm boş, {cfg.guidance_min_interval_ms / 1000:g} sn ara"
+            f"\nUzaklık titreşimi açık: çubuğun içinde yok, {cfg.distance_full_mm:g} mm ve ötesinde tam "
+            "(200 Hz, 0,20 V rms)"
         )
     return text
 
@@ -406,6 +394,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     big = ("TkDefaultFont", 20, "bold")
     style = ttk.Style()
     style.configure("Big.TRadiobutton", font=("TkDefaultFont", 14))
+    style.configure("Big.TCheckbutton", font=("TkDefaultFont", 14))
     style.configure("Small.TLabel", foreground="#555555", font=("TkDefaultFont", 10))
 
     participant_var = tk.StringVar()
@@ -452,7 +441,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     entry.focus_set()
 
     tk.Label(frame, text="2. Koşul", font=base).pack(anchor="w")
-    for key, label in CONDITION_LABELS.items():
+    for key in LAUNCH_CONDITIONS:
+        label = CONDITION_LABELS[key]
         ttk.Radiobutton(frame, text=label, value=key, variable=condition_var, style="Big.TRadiobutton").pack(
             anchor="w", padx=12
         )
@@ -496,38 +486,12 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
         side="left", pady=(14, 0)
     )
 
-    design_preset = load_experiment_config(SESSION_CONFIG).guidance_preset
-    preset_var = tk.IntVar(value=1)  # the tunable mode's first choice: 50 Hz at twice the level
-    tuned_var = tk.BooleanVar(value=False)  # False: "ayarlamasız", the lab guidance sketch as it is
-    tk.Label(frame, text="6. Yönlendirme dalgası", font=base).pack(anchor="w", pady=(12, 0))
-    mode_row = ttk.Frame(frame)
-    mode_row.pack(anchor="w", padx=12)
-    mode_buttons = []
-    for value, label in (
-        (False, f"Ayarlamasız ({GUIDANCE_PRESET_NAMES[GUIDANCE_FIXED_PRESET]})"),
-        (True, "Ayarlamalı (sadece pilot): 0-8 çekiş dizileri"),
-    ):
-        button = ttk.Radiobutton(mode_row, text=label, value=value, variable=tuned_var, style="Big.TRadiobutton")
-        button.pack(anchor="w")
-        mode_buttons.append(button)
-    preset_row = ttk.Frame(frame)
-    preset_row.pack(anchor="w", padx=12, fill="x")
-    preset_scale = tk.Scale(
-        preset_row,
-        variable=preset_var,
-        from_=0,
-        to=GUIDANCE_TUNABLE_PRESETS - 1,
-        resolution=1,
-        orient="horizontal",
-        length=300,
-        showvalue=True,
-        font=("TkDefaultFont", 11),
-    )
-    preset_scale.pack(side="left")
-    preset_name = tk.Label(preset_row, font=("TkDefaultFont", 11), fg="#555555")
-    preset_name.pack(side="left", padx=(16, 0), pady=(14, 0))
-    preset_hint = ttk.Label(frame, style="Small.TLabel", justify="left", wraplength=560)
-    preset_hint.pack(anchor="w", padx=12)
+    distance_var = tk.BooleanVar(value=False)
+    tk.Label(frame, text="6. Uzaklık titreşimi", font=base).pack(anchor="w", pady=(12, 0))
+    distance_check = ttk.Checkbutton(frame, text=DISTANCE_LABEL, variable=distance_var, style="Big.TCheckbutton")
+    distance_check.pack(anchor="w", padx=12)
+    distance_hint = ttk.Label(frame, style="Small.TLabel", justify="left", wraplength=560)
+    distance_hint.pack(anchor="w", padx=12)
 
     checks_box = ttk.LabelFrame(frame, text="Hazırlık kontrolü", padding=10)
     checks_box.pack(fill="x", pady=(16, 8))
@@ -599,9 +563,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
             shape_var.get() if with_cue else None,
             noise_var.get(),
             overrides,
-            preset_var.get()
-            if tuned_var.get() and guide_bar_open(participant_var.get(), condition_var.get(), level_set)
-            else None,
+            distance=distance_var.get(),
         )
         checks = [*readiness(cfg, condition_var.get()), check_noise(cfg, design_volume), check_advanced(overrides)]
         return cfg, checks, None
@@ -610,22 +572,14 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
         clear_button.configure(state="normal" if ADVANCED_OVERRIDES.exists() else "disabled")
         for button in shape_buttons:
             button.configure(state="normal" if condition_var.get() in WITH_CUE else "disabled")
-        pilot_open = guide_bar_open(participant_var.get(), condition_var.get(), level_set)
-        if not pilot_open:
-            tuned_var.set(False)  # a real session always plays the lab sketch as it is
-        mode_buttons[0].configure(state="normal" if condition_var.get() in WITH_GUIDANCE else "disabled")
-        mode_buttons[1].configure(state="normal" if pilot_open else "disabled")
-        open_bar = pilot_open and tuned_var.get()
-        preset_scale.configure(state="normal" if open_bar else "disabled", fg="black" if open_bar else "#999999")
-        preset_name.configure(text=GUIDANCE_PRESET_NAMES[preset_var.get()] if open_bar else "")
-        if condition_var.get() not in WITH_GUIDANCE:
-            preset_hint.configure(text="Yönlendirmeli koşullarda (EA + yönlendirme, Hibrit).")
-        elif not pilot_open:
-            preset_hint.configure(text="Gerçek oturum: ayarlamasız. Ayarlamalı mod için kod PILOT… ya da TEST… ile başlasın (ya da lab.py: PILOT_OPEN_FOR_ALL = True).")
-        elif not open_bar:
-            preset_hint.configure(text="Arkadaşının kodu olduğu gibi (240 ms kesintisiz çekiş).")
-        else:
-            preset_hint.configure(text="Deney sırasında klavyenin üst sırasındaki 0-8 tuşlarıyla da değişir; her denemenin dalgası CSV'ye yazılır.")
+        distance_hint.configure(
+            text=(
+                "Bütün oturum boyunca açık. Çubuğun içinde titreşim yok; dışarıda uzaklıkla artar, "
+                "100 mm'de tam. ESP32'de yeni yazılım olmalı."
+                if distance_var.get()
+                else "Kapalı: bileklik sadece seçilen koşulun üst kenar darbesini verir."
+            )
+        )
         for child in checks_frame.winfo_children():
             child.destroy()
         try:
@@ -713,7 +667,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
 
     start_button.configure(command=on_start)
     noise_var.trace_add("write", on_noise_change)
-    for var in (participant_var, condition_var, hand_var, shape_var, preset_var, tuned_var):
+    for var in (participant_var, condition_var, hand_var, shape_var, distance_var):
         var.trace_add("write", refresh)
     refresh()
     root.mainloop()

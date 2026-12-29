@@ -127,13 +127,8 @@ FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
         ("cue_gap_ms", "Darbeler arası boşluk (ms)", "float"),
         ("cue_amplitude", "Genlik (tam ölçeğin oranı)", "float"),
         ("cue_decay_ms", "Sönüm süresi (ms, 0 = düz darbe)", "float"),
-        ("guidance_enabled", "Yönlendirme: çubuklardan uzaklaşınca geri çek", "bool"),
-        ("guidance_hybrid", "Hibrit: yönlendirme denemelerin rastgele yarısında", "bool"),
-        ("guidance_threshold_mm", "Yönlendirme eşiği (mm)", "float"),
-        ("guidance_dead_zone_mm", "Ortadaki ölü bölge (± mm)", "float"),
-        ("guidance_min_interval_ms", "İki çekiş arası en az (ms)", "float"),
-        ("guidance_flip", "Çekiş yönünü ters çevir", "bool"),
-        ("guidance_preset", "Çekiş dalga biçimi (9 = ayarlamasız, 0-8 pilot)", "int"),
+        ("distance_full_mm", "Uzaklık titreşimi: tam şiddet mesafesi (mm)", "float"),
+        ("distance_send_ms", "Uzaklık titreşimi: gönderme aralığı (ms)", "float"),
     ]),
 ]
 
@@ -219,19 +214,10 @@ FIELD_HELP: dict[str, str] = {
     "10 dB daha yüksek ve sert duyulur: türü değiştirince seviyeyi kulaklıkla tekrar kontrol edin.",
     "cue_hybrid": "Hibrit koşul: darbe açıkken (üstteki kutu) denemelerin rastgele yarısında çalar. Her "
     "seviyede ve her referans tarafında yarı yarıya dengelenir; her denemenin durumu CSV'de cue_on sütununa yazılır.",
-    "guidance_enabled": "Parmak iki çubuğun sütunlarından yanlara doğru eşikten fazla uzaklaşınca bileklikteki "
-    "haptuatör en yakın çubuğa doğru asimetrik bir 'çekiş' çalar (ESP32'ye GUIDE_LEFT / GUIDE_RIGHT; 50 Hz, 240 ms). "
-    "Yön sadece parmağın konumuna bağlıdır, hangi çubuğun uzun olduğuna değil. Kenar darbesi olmadan da açılabilir (koşul: EA + yönlendirme); ikisi aynı ESP32 bağlantısını kullanır.",
-    "guidance_hybrid": "Hibrit koşul: kenar darbesi her denemede, yönlendirme denemelerin rastgele yarısında. Her "
-    "seviyede ve her referans tarafında yarı yarıya dengelenir; her denemenin durumu CSV'de guidance_on sütununda.",
-    "guidance_threshold_mm": "En yakın çubuğun sütunundan yana doğru bu kadar uzaklaşınca çekiş başlar (10 mm).",
-    "guidance_dead_zone_mm": "İki çubuğun arasındaki boşluğun ortasında 'en yakın çubuk' yer değiştirir; bu kadar "
-    "yakınında çekiş verilmez, yön sağa sola gidip gelmesin diye (±5 mm).",
-    "guidance_min_interval_ms": "İki çekiş arasındaki en kısa süre (diğer koddaki gibi 1200 ms).",
-    "guidance_preset": "9 = arkadaşının kodu olduğu gibi (ayarlamasız, gerçek oturumlar). 0-8: pilot çekiş dizileri (hepsi kısa çekişler, aralarında sessizlik): 0 referans (50 Hz, 0,20 V); "
-    "1 iki kat güç; 2 40 Hz; 3 30 Hz; 4 keskin basamak; 5 hızlı 5 çekiş; 6 uzun 2 çekiş; 7 75 Hz + harmonik; "
-    "8 üç kat güç (tavan).",
-    "guidance_flip": "Bileklikte çekiş ters yönde hissediliyorsa işaretle: GUIDE_LEFT ile GUIDE_RIGHT yer değiştirir.",
+    "distance_full_mm": "Uzaklık titreşimi (launcher'daki kutu): bileklik, parmak en yakın çubuktan bu kadar "
+    "uzaktayken tam şiddette (0,20 V rms, 200 Hz) titreşir; çubuğun içinde hiç, arada uzaklıkla orantılı (100 mm).",
+    "distance_send_ms": "Parmağın çubuğa uzaklığı ESP32'ye en fazla bu sıklıkla gönderilir (30 ms). ESP32 300 ms "
+    "boyunca uzaklık gelmezse susar; çubuğa giriş ve çıkış beklemeden gönderilir.",
     "masking_noise_trials_only": "Açık (varsayılan): gürültü sadece katılımcı çubukları keşfederken, yani "
     "denemenin başından cevaba kadar çalar; sesli cümleler, geri bildirim ve geçişler gürültüsüz duyulur. "
     "Kapalı: oturum boyunca kesintisiz çalar.",

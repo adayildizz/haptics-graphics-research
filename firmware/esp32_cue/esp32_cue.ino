@@ -8,11 +8,9 @@
 // one more line, PATTERN (see handlePattern); until one arrives, the ESP32 plays DEFAULT_PATTERN. The pattern values
 // are placeholders until the lab chooses them. The wiring is in README.md.
 //
-// Guidance back to the bars (hybrid-guidance): GUIDE_LEFT and GUIDE_RIGHT play an asymmetric "pull", a train of
-// short tugs felt one way; the sign gives the direction. The waveform, level and rhythm are one of nine presets
-// (GUIDE below), chosen with a GUIDE_PRESET line (see handleGuidePreset). Any message that arrives while a pull plays
-// cuts it short, so a top-edge pulse is never held up by one. GUIDE_STOP only does that: the PC sends it when the
-// finger is back near a bar mid-pull.
+// Distance vibration (Ada, 29 Dec; the lab's BarDistance sketch): "D <value>" lines, 20-50 times a second, set the
+// level of a continuous 200 Hz sine by the finger's distance to the nearest bar: silent inside a bar, stronger
+// further away (see handleDistance). A top-edge pulse plays in place of it and it fades back in.
 //
 // Written for the ESP32-C3 Super Mini and the ESP32 Arduino core 3.x. On another board, check the pins and
 // LED_ACTIVE_LOW.
@@ -26,11 +24,7 @@ static const char *DEVICE_NAME = "EA-CUE";
 static const char *SERVICE_UUID = "cfdd2bb4-1857-421a-9450-e9c8a92ea3f9";
 static const char *CUE_UUID = "03c34c2a-b29f-4040-b812-5778ed2507cd";  // PC -> ESP32: one message per write
 
-static const char *MESSAGES[] = {"ENTER_LEFT", "EXIT_LEFT", "ENTER_RIGHT", "EXIT_RIGHT", "GUIDE_LEFT", "GUIDE_RIGHT",
-                                 "GUIDE_STOP"};
-static const int GUIDE_LEFT_INDEX = 4;
-static const int GUIDE_RIGHT_INDEX = 5;
-static const int GUIDE_STOP_INDEX = 6;  // plays nothing; arriving, it ends a pull that is playing
+static const char *MESSAGES[] = {"ENTER_LEFT", "EXIT_LEFT", "ENTER_RIGHT", "EXIT_RIGHT"};
 static const size_t MESSAGE_COUNT = sizeof(MESSAGES) / sizeof(MESSAGES[0]);
 
 static const int MARK_PIN = 5;  // high for MARK_US from each valid message's arrival, for the oscilloscope
@@ -81,46 +75,9 @@ static constexpr uint32_t MAX_PATTERN_MS = 250;  // what the sample buffer holds
 // oscilloscope (at most 3.0 V) at this amplitude, and raise CUE_AMPLITUDE_MAX on the PC with it.
 static constexpr float AMPLITUDE_MAX = 0.2f;
 
-// The guidance pull (Ada, 21 Dec: it must feel clearly left or right, and be tugs, not one continuous buzz): a train
-// of short tugs with silence between them. Each preset sets the waveform of one cycle, its frequency and level, and
-// the train's rhythm; GUIDE_LEFT plays it with sign -1, GUIDE_RIGHT with +1 (the PC can swap them). Levels are
-// across the Haptuator with the MAX98357A's GAIN pin floating (9 dB); 0.60 Vrms of the ramp is ~1.1 V peak, well
-// under the Haptuator's 3.0 V. Each tug is a whole number of cycles. experiment/config.py (GUIDANCE_PRESET_*) names
-// the same presets and their total length: change both together.
-static constexpr int GUIDE_PRESETS = 10;
-// 9 is the lab guidance sketch as it is (its default: 75 Hz + 0.4 x 150 Hz at 0 deg, 240 ms without a break, 0.20 Vrms):
-// the launcher's "fixed" mode and every real session. 0-8 are the pilot's tug trains ("tunable" mode).
-static constexpr int GUIDE_DEFAULT_PRESET = 9;
-enum GuideShape : uint8_t { RAMP, TONES };
-struct GuidePreset {
-  GuideShape shape;
-  float hz;        // cycles per second
-  float stepFrac;  // RAMP: the sharp step's share of the cycle (the rest ramps back); 0.25 is the lab sketch's.
-                   // TONES: the second harmonic's phase in degrees
-  float vrms;      // level across the Haptuator
-  int tugs;        // tugs per pull
-  float tugMs;     // each tug, rounded to whole cycles
-  float gapMs;     // silence between two tugs
-};
-static const GuidePreset GUIDE[GUIDE_PRESETS] = {
-    {RAMP, 50.0f, 0.25f, 0.20f, 3, 80.0f, 50.0f},    // 0: reference, the lab sketch's ramp and level
-    {RAMP, 50.0f, 0.25f, 0.40f, 3, 80.0f, 50.0f},    // 1: twice the level
-    {RAMP, 40.0f, 0.25f, 0.40f, 3, 75.0f, 50.0f},    // 2: lower frequency
-    {RAMP, 30.0f, 0.25f, 0.40f, 3, 100.0f, 50.0f},   // 3: lower still
-    {RAMP, 50.0f, 0.125f, 0.40f, 3, 80.0f, 50.0f},   // 4: sharper step (2.5 ms)
-    {RAMP, 40.0f, 0.25f, 0.40f, 5, 50.0f, 40.0f},    // 5: quick, frequent tugs
-    {RAMP, 40.0f, 0.25f, 0.40f, 2, 150.0f, 80.0f},   // 6: slow, long tugs
-    {TONES, 75.0f, 90.0f, 0.40f, 3, 80.0f, 50.0f},   // 7: 75 Hz + 0.4 x 150 Hz at 90 deg (the lab sketch's), stronger
-    {RAMP, 50.0f, 0.25f, 0.60f, 3, 80.0f, 50.0f},    // 8: three times the level: the ceiling
-    {TONES, 75.0f, 0.0f, 0.20f, 1, 240.0f, 0.0f},    // 9: the lab sketch as it is: one 240 ms pull, no break
-};
-static constexpr uint32_t GUIDE_MAX_CYCLE_FRAMES = SAMPLE_RATE_HZ / 30;  // the lowest frequency's cycle
-static constexpr uint32_t GUIDE_CHUNK_FRAMES = SAMPLE_RATE_HZ / 100;  // 10 ms: how often a pull checks for a message
-static constexpr float GUIDE_GAIN_DB = 9.0f;
-static int16_t guideCycles[GUIDE_PRESETS][GUIDE_MAX_CYCLE_FRAMES];  // one cycle per preset, built at start: ~29 kB
-static uint32_t guideCycleFrames[GUIDE_PRESETS];
-static volatile int guidePreset = GUIDE_DEFAULT_PRESET;
-static int16_t guideChunk[2 * GUIDE_CHUNK_FRAMES];
+
+// The MAX98357A's GAIN pin floats: 9 dB. With it, full scale is 10^((2.1 + 9) / 20) V rms across the Haptuator.
+static constexpr float AMP_GAIN_DB = 9.0f;
 
 // Each pulse's and gap's length is rounded to whole frames, at most half a frame up each: the margin covers that.
 static constexpr size_t MAX_PATTERN_FRAMES = SAMPLE_RATE_HZ * MAX_PATTERN_MS / 1000 + 2 * MAX_PULSE_COUNT;
@@ -238,94 +195,89 @@ static size_t buildPattern(const Pattern &p) {
   return frame;
 }
 
-// One cycle of a preset, its RMS scaled to the preset's level, rotated to start near zero so a tug starts and ends
-// without a click.
-//  RAMP: a sharp step up to h for stepFrac of the cycle, then a linear ramp from h down to -1, with
-//        h = (1 - stepFrac) / (1 + stepFrac) so the mean is zero (h = 0.6 for the lab sketch's 0.25).
-//  TONES: sin(x) + 0.4 sin(2x + phase), the lab sketch's 75 Hz presets (phase in stepFrac, in degrees).
-static void buildGuideCycle(int preset) {
-  const GuidePreset &g = GUIDE[preset];
-  const uint32_t n = (uint32_t)lroundf(SAMPLE_RATE_HZ / g.hz);
-  static float y[GUIDE_MAX_CYCLE_FRAMES];
-  float sumSq = 0.0f;
-  for (uint32_t i = 0; i < n; i++) {
-    float v;
-    if (g.shape == RAMP) {
-      const uint32_t stepFrames = (uint32_t)lroundf(n * g.stepFrac);
-      const float h = (1.0f - g.stepFrac) / (1.0f + g.stepFrac);
-      v = i < stepFrames ? h : h - (1.0f + h) * (i - stepFrames + 0.5f) / (n - stepFrames);
-    } else {
-      const float x = 2.0f * (float)PI * i / n;
-      v = sinf(x) + 0.4f * sinf(2.0f * x + g.stepFrac * (float)PI / 180.0f);
-    }
-    y[i] = v;
-    sumSq += v * v;
-  }
-  float mean = 0.0f;
-  for (uint32_t i = 0; i < n; i++) mean += y[i];
-  mean /= n;  // ~0 by design; removed exactly so no DC reaches the Haptuator
-  uint32_t start = 0;
-  float best = 1e9f;
-  for (uint32_t i = 0; i < n; i++) {
-    const float edge = fabsf((y[i] - mean) + (y[(i + 1) % n] - mean));
-    if (edge < best && (y[(i + 1) % n] - mean) <= 0.0f) {  // a falling zero crossing: the tug starts on the ramp
-      best = edge;
-      start = (i + 1) % n;
-    }
-  }
-  const float fullScaleVrms = powf(10.0f, (2.1f + GUIDE_GAIN_DB) / 20.0f);
-  const float pcmRms = g.vrms * 32768.0f / (sqrtf(2.0f) * fullScaleVrms);
-  const float scale = pcmRms / sqrtf(sumSq / n - mean * mean);
-  float error = 0.0f;
-  for (uint32_t i = 0; i < n; i++) {
-    const float value = scale * (y[(i + start) % n] - mean) + error;
-    guideCycles[preset][i] = (int16_t)lroundf(value);
-    error = value - guideCycles[preset][i];
-  }
-  guideCycleFrames[preset] = n;
-}
+// Distance vibration (Ada, 29 Dec; the lab's BarDistance sketch): a continuous 200 Hz sine
+// whose level follows the finger's distance to the nearest bar. The PC sends "D <value>" every 20-50 ms (a bare
+// number is taken too): 0 is silent (inside a bar), DISTANCE_FULL and above is DISTANCE_MAX_VRMS. "STOP", a malformed
+// line, or no line for DISTANCE_TIMEOUT_MS mutes it. Each cycle starts on a zero crossing and moves a quarter of the
+// way to the new level, as in that sketch; a top-edge pulse plays in place of it and it fades back in.
+static constexpr float DISTANCE_HZ = 200.0f;
+static constexpr uint32_t DISTANCE_CYCLE_FRAMES = (uint32_t)(SAMPLE_RATE_HZ / DISTANCE_HZ);  // 240
+static_assert(SAMPLE_RATE_HZ % 200 == 0, "the distance cycle must be a whole number of samples");
+static constexpr float DISTANCE_FULL = 100.0f;      // the PC scales its millimetres to this (guidance_full_distance_mm)
+static constexpr float DISTANCE_MAX_VRMS = 0.20f;   // across the Haptuator at full distance, GAIN pin floating
+static constexpr float DISTANCE_SMOOTHING = 0.25f;  // of the way to the target per cycle (5 ms)
+static constexpr uint32_t DISTANCE_TIMEOUT_MS = 300;
+static float distanceWave[DISTANCE_CYCLE_FRAMES];
+static int16_t distanceChunk[2 * DISTANCE_CYCLE_FRAMES];
+static volatile float distanceTarget = 0.0f;  // 0-1, set by the message handler
+static volatile uint32_t distanceSinceMs = 0;  // when the last valid distance arrived
+static float distanceAmplitude = 0.0f;        // the player task's own: the level of the last cycle written
 
-static void buildGuideWaves() {
-  for (int preset = 0; preset < GUIDE_PRESETS; preset++) {
-    buildGuideCycle(preset);
+static void buildDistanceWave() {
+  const float fullScaleVrms = powf(10.0f, (2.1f + AMP_GAIN_DB) / 20.0f);
+  const float peak = DISTANCE_MAX_VRMS * 32768.0f / fullScaleVrms;  // sine: peak = sqrt(2) x rms
+  for (uint32_t i = 0; i < DISTANCE_CYCLE_FRAMES; i++) {
+    distanceWave[i] = peak * sinf(2.0f * (float)PI * i / DISTANCE_CYCLE_FRAMES);
   }
 }
 
-// Writes `frames` of the cycle (or silence) in 10 ms chunks; false as soon as another item waits, so the next cue
-// plays at once.
-static bool playGuideFrames(const int16_t *cycle, uint32_t cycleFrames, uint32_t frames, int sign) {
-  for (uint32_t position = 0; position < frames;) {
-    uint32_t n = 0;
-    for (; n < GUIDE_CHUNK_FRAMES && position < frames; n++, position++) {
-      const int16_t sample = cycle == nullptr ? 0 : (int16_t)(sign * cycle[position % cycleFrames]);
-      guideChunk[2 * n] = sample;
-      guideChunk[2 * n + 1] = sample;
-    }
-    i2s.write(guideChunk, 2 * sizeof(int16_t) * n);
-    if (uxQueueMessagesWaiting(pulses) > 0) {
-      return false;
-    }
+static float distanceNow() {
+  if (millis() - distanceSinceMs >= DISTANCE_TIMEOUT_MS) {
+    distanceTarget = 0.0f;
   }
+  return distanceTarget;
+}
+
+// One 5 ms cycle at the level moving towards the target; nothing at all once it is silent.
+static void playDistanceCycle() {
+  const float target = distanceNow();
+  if (target <= 0.0f) {
+    distanceAmplitude = 0.0f;  // at a zero crossing: stopping here makes no click
+    return;
+  }
+  const float next = distanceAmplitude + DISTANCE_SMOOTHING * (target - distanceAmplitude);
+  for (uint32_t i = 0; i < DISTANCE_CYCLE_FRAMES; i++) {
+    const float gain = distanceAmplitude + (next - distanceAmplitude) * i / DISTANCE_CYCLE_FRAMES;
+    const int16_t sample = (int16_t)lroundf(distanceWave[i] * gain);
+    distanceChunk[2 * i] = sample;
+    distanceChunk[2 * i + 1] = sample;
+  }
+  distanceAmplitude = next;
+  if (i2s.write(distanceChunk, sizeof(distanceChunk)) != sizeof(distanceChunk)) {
+    distanceAmplitude = 0.0f;
+    distanceTarget = 0.0f;
+  }
+}
+
+// "D 35.5", "35.5" or "STOP". Returns false for any other line, which is then handled as before.
+static bool handleDistance(const char *text, size_t length) {
+  if (length == 4 && memcmp(text, "STOP", 4) == 0) {
+    distanceTarget = 0.0f;
+    return true;
+  }
+  const bool prefixed = length >= 1 && (text[0] == 'D' || text[0] == 'd') && (length == 1 || text[1] == ' ' || isdigit((unsigned char)text[1]) || text[1] == '.');
+  const bool bare = length >= 1 && (isdigit((unsigned char)text[0]) || text[0] == '.');
+  if (!prefixed && !bare) {
+    return false;
+  }
+  char line[32];
+  if (length >= sizeof(line)) {
+    distanceTarget = 0.0f;  // oversized: mute, as the lab sketch does
+    return true;
+  }
+  memcpy(line, text, length);
+  line[length] = 0;
+  char *s = prefixed ? line + 1 : line;
+  char *end = nullptr;
+  const float value = strtof(s, &end);
+  while (end != nullptr && (*end == ' ' || *end == '\t')) end++;
+  if (end == s || end == nullptr || *end != 0 || !isfinite(value) || value < 0.0f) {
+    distanceTarget = 0.0f;  // malformed: mute
+    return true;
+  }
+  distanceTarget = fminf(value / DISTANCE_FULL, 1.0f);
+  distanceSinceMs = millis();
   return true;
-}
-
-// One pull: the preset's train of tugs.
-static void playGuide(int sign) {
-  const int preset = guidePreset;
-  const GuidePreset &g = GUIDE[preset];
-  const uint32_t cycleFrames = guideCycleFrames[preset];
-  long cycles = lroundf(g.tugMs * g.hz / 1000.0f);
-  if (cycles < 1) cycles = 1;
-  const uint32_t tugFrames = (uint32_t)cycles * cycleFrames;
-  const uint32_t gapFrames = (uint32_t)lroundf(g.gapMs * SAMPLE_RATE_HZ / 1000.0f);
-  for (int tug = 0; tug < g.tugs; tug++) {
-    if (tug > 0 && !playGuideFrames(nullptr, 1, gapFrames, sign)) {
-      return;
-    }
-    if (!playGuideFrames(guideCycles[preset], cycleFrames, tugFrames, sign)) {
-      return;
-    }
-  }
 }
 
 // Plays the active pattern once per queued message, and switches patterns between two plays. Its own task, so that
@@ -334,16 +286,17 @@ static void playGuide(int sign) {
 static void playerTask(void *) {
   PlayerItem item;
   for (;;) {
-    if (xQueueReceive(pulses, &item, portMAX_DELAY) != pdTRUE) {
+    // While the distance vibration sounds, look at the queue between two of its 5 ms cycles; otherwise wait for a
+    // message, but wake every 5 ms to see whether a distance has arrived.
+    const bool sounding = distanceAmplitude > 0.0f || distanceNow() > 0.0f;
+    if (xQueueReceive(pulses, &item, sounding ? 0 : pdMS_TO_TICKS(5)) != pdTRUE) {
+      playDistanceCycle();
       continue;
     }
     if (item.message == NEW_PATTERN) {
       patternFrames = buildPattern(item.pattern);
-    } else if (item.message == GUIDE_LEFT_INDEX || item.message == GUIDE_RIGHT_INDEX) {
-      playGuide(item.message == GUIDE_LEFT_INDEX ? -1 : 1);
-    } else if (item.message == GUIDE_STOP_INDEX) {
-      // nothing to play: its arrival has already ended the pull
     } else if (patternFrames > 0) {
+      distanceAmplitude = 0.0f;  // the pulse plays instead; the distance vibration fades back in after it
       i2s.write(samples, 2 * sizeof(int16_t) * patternFrames);
     }
   }
@@ -421,31 +374,6 @@ static void handlePattern(const char *text, size_t length) {
   }
 }
 
-// "GUIDE_PRESET <0-8>": the waveform of the following guidance pulls. Answers "GUIDE_PRESET OK <n>" or
-// "GUIDE_PRESET ERROR <reason>". Takes effect from the next pull (one that is playing keeps its waveform).
-static void handleGuidePreset(const char *text, size_t length) {
-  char line[32];
-  if (length >= sizeof(line)) {
-    Serial.println("GUIDE_PRESET ERROR line too long");
-    return;
-  }
-  memcpy(line, text, length);
-  line[length] = '\0';
-  char *end = nullptr;
-  const char *value = line + 12;  // after "GUIDE_PRESET"
-  const long preset = strtol(value, &end, 10);
-  if (end == value || *end != '\0' || preset < 0 || preset >= GUIDE_PRESETS) {
-    Serial.printf("GUIDE_PRESET ERROR expected a whole number 0-%d, got \"%.10s\"\n", GUIDE_PRESETS - 1, value);
-    return;
-  }
-  guidePreset = (int)preset;
-  Serial.printf("GUIDE_PRESET OK %d\n", guidePreset);
-}
-
-static bool isGuidePresetLine(const char *text, size_t length) {
-  return length > 13 && memcmp(text, "GUIDE_PRESET ", 13) == 0;
-}
-
 static bool isPatternLine(const char *text, size_t length) {
   return length >= 7 && memcmp(text, "PATTERN", 7) == 0 && (length == 7 || text[7] == ' ');
 }
@@ -461,9 +389,8 @@ static void handleMessage(const char *text, size_t length, uint32_t receivedUs, 
     handlePattern(text, length);
     return;
   }
-  if (isGuidePresetLine(text, length)) {
-    handleGuidePreset(text, length);
-    return;
+  if (handleDistance(text, length)) {
+    return;  // 20-50 times a second: no mark, LED or serial line
   }
   const int index = messageIndex(text, length);
   if (index < 0) {
@@ -537,7 +464,7 @@ void setup() {
 #endif
 
   patternFrames = buildPattern(DEFAULT_PATTERN);
-  buildGuideWaves();
+  buildDistanceWave();
   i2s.setPins(I2S_BCLK_PIN, I2S_LRC_PIN, I2S_DIN_PIN);
   if (!i2s.begin(I2S_MODE_STD, SAMPLE_RATE_HZ, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) {
     Serial.println("I2S did not start: the Haptuator will stay still");
@@ -560,8 +487,9 @@ void setup() {
   BLEDevice::startAdvertising();
   const Pattern &p = DEFAULT_PATTERN;
   Serial.printf("%s ready on USB and Bluetooth; pattern %g %d %g %g %g (%g ms), until the PC sends PATTERN; "
-                "guidance preset %d\n",
-                DEVICE_NAME, p.frequencyHz, p.pulseCount, p.pulseMs, p.gapMs, p.amplitude, patternMs(p), guidePreset);
+                "distance vibration %g Hz, %g Vrms at %g and above\n",
+                DEVICE_NAME, p.frequencyHz, p.pulseCount, p.pulseMs, p.gapMs, p.amplitude, patternMs(p), DISTANCE_HZ,
+                DISTANCE_MAX_VRMS, DISTANCE_FULL);
 }
 
 void loop() {

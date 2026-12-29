@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, Any
 
 from . import render_logic as rl
 from .calibration import DisplayCalibration
-from .config import GUIDANCE_PRESET_MS, ExperimentConfig
-from .cue_link import CueRecord, guide_message, message_for
+from .config import ExperimentConfig
+from .cue_link import CueRecord, message_for
 from .signal_scheduler import SignalScheduler, WriteRecord
 
 if TYPE_CHECKING:
@@ -24,25 +24,6 @@ _warned_no_touch = False
 # One per session when the Haptuator cue is on: main opens it before the first trial and closes it after the last.
 CUE_LINK: CueLink | None = None
 CUE_FLUSH_S = 0.05  # at the end of a trial, how long to wait for a cue still being written
-
-
-# The guidance waveform the ESP32 plays now (config.guidance_preset at the start; a pilot changes it with the 0-8
-# keys during the session, change_guide_preset). None until the session sets it.
-GUIDE_PRESET: int | None = None
-
-
-def use_guide_preset(preset: int | None) -> None:
-    global GUIDE_PRESET
-    GUIDE_PRESET = preset
-
-
-def change_guide_preset(preset: int, now_s: float) -> None:
-    """A pilot's live change of the guidance waveform: sent to the ESP32 at once, used from the next pull on."""
-    from .cue_link import guide_preset_line
-
-    use_guide_preset(preset)
-    if CUE_LINK is not None:
-        CUE_LINK.send(guide_preset_line(preset), now_s)
 
 
 def reset_contact_gate() -> None:
@@ -108,19 +89,14 @@ class TrialRenderer:
             if cfg.cue_enabled
             else None
         )
-        # Guidance back to the bars: a pull towards the nearest bar when the finger strays sideways (same link).
-        self._guide_flip = cfg.guidance_flip
-        self._guide = (
-            rl.Guidance(
-                self._nominal,
-                threshold_mm=cfg.guidance_threshold_mm,
-                dead_zone_mm=cfg.guidance_dead_zone_mm,
-                min_interval_s=cfg.guidance_min_interval_ms / 1000.0,
+        # The distance vibration: its level follows the finger's distance to the nearest bar (same link).
+        self._distance = (
+            rl.DistanceVibration(
+                self._nominal, full_mm=cfg.distance_full_mm, send_s=cfg.distance_send_ms / 1000.0
             )
-            if cfg.guidance_enabled
+            if cfg.distance_vibration
             else None
         )
-        self.pulls = 0  # guidance pulls fired in this trial
 
     def _start_afresh(self) -> None:
         """New decision state: at the start of a trial and whenever the finger comes back onto the glass."""
@@ -151,8 +127,8 @@ class TrialRenderer:
         self._signal.submit(plan)
         if self._cue is not None:
             self._step_cue(now_s, x_mm, y_mm, finger_down)
-        if self._guide is not None:
-            self._step_guide(now_s, x_mm, y_mm, finger_down)
+        if self._distance is not None:
+            self._step_distance(now_s, x_mm, y_mm, finger_down)
         self._log(self._signal.drain())
         self._log_contact(now_s, contact, side)
         return FrameDecision(plan.on, side, finger_down)
@@ -179,42 +155,21 @@ class TrialRenderer:
                 )
         self._log_cues()
 
-    def _step_guide(self, now_s: float, x_mm: float, y_mm: float, finger_down: bool) -> None:
-        """Send this frame's guidance pull, if any, or end one that is playing near the bars; log both."""
-        sample = rl.Sample(now_s, x_mm, y_mm)
-        if GUIDE_PRESET is not None:  # a pull lasts as long as its preset's train; GUIDE_STOP can end it till then
-            self._guide.pull_s = GUIDANCE_PRESET_MS[GUIDE_PRESET] / 1000.0
-        if self._guide.should_stop(sample, finger_down):
-            if self._link is not None:
-                self._link.send("GUIDE_STOP", now_s)
-            if self._trace is not None:
-                self._trace.add_event(t_us=self._us(now_s), event_type="guidance_stop", payload={"x_mm": x_mm})
-        pull = self._guide.step(sample, finger_down)
-        if pull is None:
-            return
-        self.pulls += 1
-        message = guide_message(pull.direction, self._guide_flip)
-        if self._link is not None:
-            self._link.send(message, now_s)
-        if self._trace is not None:
-            self._trace.add_event(
-                t_us=self._us(now_s),
-                event_type="guidance_pull",
-                payload={
-                    "toward": pull.toward,
-                    "direction": pull.direction,
-                    "message": message,
-                    "x_mm": pull.x_mm,
-                    "distance_mm": round(pull.distance_mm, 3),
-                },
-            )
-        self._log_cues()
+    def _step_distance(self, now_s: float, x_mm: float, y_mm: float, finger_down: bool) -> None:
+        """Send this frame's distance (or STOP on a lift), if one is due. Each line is logged by the link (cue_sent)."""
+        step = self._distance.step(rl.Sample(now_s, x_mm, y_mm), finger_down)
+        if step is not None and self._link is not None:
+            self._link.send(step[0], now_s)
+            self._log_cues()
 
     def finish(self, reason: str, now_s: float) -> None:
         """Signal off; every write and the trial's sampling statistics are in the trace before this returns."""
         global _warned_no_touch
         self._log(self._signal.stop_trial(reason))
-        if (self._cue is not None or self._guide is not None) and self._link is not None:
+        stop = self._distance.stop() if self._distance is not None else None
+        if stop is not None and self._link is not None:
+            self._link.send(stop, now_s)  # the vibration ends with the trial, not 300 ms later
+        if (self._cue is not None or self._distance is not None) and self._link is not None:
             self._link.flush(CUE_FLUSH_S)
             self._log_cues()
         if not CONTACT.device_reports_touch and not _warned_no_touch:

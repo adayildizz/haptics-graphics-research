@@ -66,8 +66,7 @@ TRIAL_FIELDS = [
     "is_practice",
     "practice_round",
     "cue_on",
-    "guidance_on",
-    "guidance_preset",
+    "distance_vibration",
     "response_time_s",
     "passes_json",
 ]
