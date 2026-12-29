@@ -33,7 +33,7 @@ class TrialResult:
     bar_width_mm: float
     reference_side: str
     response: str
-    correct: bool
+    correct: bool | None  # None at the 0% level: both bars are equal, no answer is correct (Ada, 29 Dec)
     is_catch: bool
     is_practice: bool
     response_time_s: float
@@ -115,8 +115,10 @@ class _PassTracker:
         self.side = None
 
 
-def _taller_side(spec: TrialSpec) -> str:
-    """The objectively taller side, given the signed level percentage."""
+def _taller_side(spec: TrialSpec) -> str | None:
+    """The objectively taller side, given the signed level percentage; None when both bars are equal (0%)."""
+    if abs(spec.level_pct) < 1e-12:
+        return None
     if spec.level_pct > 0:
         return "right" if spec.reference_side == "left" else "left"
     return spec.reference_side
@@ -234,7 +236,8 @@ def _run_trial(
                     # Same cue whether the answer was right or wrong: it marks
                     # "recorded, moving on", not correctness.
                     audio_cues.play_response_cue()
-                    correct = response == _taller_side(spec)
+                    taller = _taller_side(spec)
+                    correct = None if taller is None else response == taller
                     result = TrialResult(
                         trial_index=trial_index,
                         level_pct=spec.level_pct,
@@ -269,7 +272,8 @@ def _run_trial(
                             response=response,
                             response_time_us=t_us,
                         )
-                    if cfg.feedback or spec.is_practice:
+                    # At 0% there is no right answer, so no feedback either (practice never uses 0%).
+                    if (cfg.feedback or spec.is_practice) and correct is not None:
                         display.draw_feedback(screen, correct)
                         pygame.display.flip()
                         if feedback_speaker is not None:

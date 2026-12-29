@@ -284,7 +284,7 @@ def _trial_row(
         "reference_side": spec.reference_side,
         "outcome": outcome,
         "response": result.response if answered else "",
-        "correct": int(result.correct) if answered else "",
+        "correct": int(result.correct) if answered and result.correct is not None else "",
         "level_pct": f"{spec.level_pct:.6f}",
         "comparison_height_mm": f"{spec.comparison_height_mm:.4f}",
         "reference_height_mm": f"{spec.reference_height_mm:.4f}",
@@ -458,7 +458,7 @@ def run_constant_stimuli(
                         outcome = "timeout" if requeued else "exhausted"
                     else:
                         outcome = "answered"
-                        n_correct += int(result.correct)
+                        n_correct += int(bool(result.correct))
                     data_logger.append_trial(
                         _trial_row(
                             session_id, cfg, scheduled.spec, shown, outcome, result,

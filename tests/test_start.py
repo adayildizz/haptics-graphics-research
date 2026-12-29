@@ -50,9 +50,9 @@ def test_summary_trial_counts_match_the_session():
         trials = constant_stimuli.build_schedule(cfg, seed)
         assert start.main_trial_count(cfg) == (len(trials), sum(t.spec.is_catch for t in trials))
     n_main, n_catch = start.main_trial_count(cfg)
-    assert (n_main, n_catch) == (60, 0)  # 6 levels x 10, no catch trials (20 Dec)
+    assert (n_main, n_catch) == (70, 0)  # 7 levels (0% too, 29 Dec) x 10, no catch trials (20 Dec)
     text = start.summary(cfg, "ea")
-    assert "60 (60 + 0 catch)" in text
+    assert "70 (70 + 0 catch)" in text
     assert f"{len(constant_stimuli.build_practice_sequence(cfg, random.Random(0)))} per round" in text
 
 
@@ -129,14 +129,14 @@ def test_launch_passes_the_resolved_config_to_main(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     "name, magnitudes",
-    [("normal", [10, 20, 30]), ("dar", [5, 10, 15]), ("cok-dar", [4, 8, 12]), ("genis", [13.3, 26.7, 40])],
+    [("normal", [0, 10, 20, 30]), ("dar", [0, 5, 10, 15]), ("cok-dar", [0, 4, 8, 12]), ("genis", [0, 13.3, 26.7, 40])],
 )
 def test_level_sets(name, magnitudes):
     cfg = start.session_config(start.SESSION_CONFIG, "P01", "ea", levels=name)
     got = sorted({round(abs(level) * 100, 1) for level in constant_stimuli.compute_levels(cfg)})
     assert got == magnitudes
     assert start.level_set_name(cfg) == name
-    assert start.main_trial_count(cfg) == (60, 0)
+    assert start.main_trial_count(cfg) == (70, 0)
 
 
 def test_without_levels_flag_the_design_file_is_used():

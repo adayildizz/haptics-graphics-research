@@ -336,11 +336,12 @@ def test_cue_hybrid_puts_the_cue_in_exactly_half_balanced_per_level_and_side():
     for seed in range(300):
         trials = build_trial_sequence(cfg, seed)
         on = [t for t in trials if t.cue_on]
-        assert len(trials) == 60 and len(on) == 30
+        n_levels = len(set(t.level_pct for t in trials))
+        assert len(trials) == 10 * n_levels and len(on) == 5 * n_levels
         per_level = collections.Counter(t.level_pct for t in on)
         assert set(per_level.values()) == {5}  # 5 of each level's 10
         per_side = collections.Counter(t.reference_side for t in on)
-        assert per_side == {"left": 15, "right": 15}
+        assert sorted(per_side.values()) in ([15, 15], [17, 18])  # 6 levels: 15/15; 7 (0% too): 18/17
         per_level_side = collections.Counter((t.level_pct, t.reference_side) for t in on)
         assert set(per_level_side.values()) <= {2, 3}  # 5 per level x side cannot split evenly: 3/2 or 2/3
 

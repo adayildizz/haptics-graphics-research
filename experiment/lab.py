@@ -342,10 +342,15 @@ def session_result(participant: str, data_dir: Path = data_logger.DATA_DIR) -> s
     main_rows = [row for row in rows if str(row.get("is_practice", "0")) in ("0", "")]
     if not main_rows:
         return f"{last.session_id}: ana bloktan cevap kaydedilmedi."
-    correct = sum(str(row.get("correct")) == "1" for row in main_rows)
+    # Equal bars (the 0% level) have no right answer: their rows leave correct blank and are not counted.
+    scored = [row for row in main_rows if str(row.get("correct")) in ("0", "1")]
+    correct = sum(str(row.get("correct")) == "1" for row in scored)
+    accuracy = f"%{100 * correct / len(scored):.0f} doğru" if scored else "doğruluk hesaplanamadı"
+    equal = len(main_rows) - len(scored)
+    note = f" ({equal} eşit bar denemesi hariç)" if equal else ""
     return (
         f"{last.session_id} ({CONDITION_LABELS[last.condition]}{last.cue_shape_suffix}): {len(main_rows)} deneme, "
-        f"%{100 * correct / len(main_rows):.0f} doğru."
+        f"{accuracy}{note}."
     )
 
 
