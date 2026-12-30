@@ -71,6 +71,24 @@ def condition_of(cfg: ExperimentConfig) -> str:
     if not cfg.ea_enabled:
         return "v"
     return "cue" if cfg.cue_enabled else "ea"
+# The cue box's size for trying out (Ada, 30 Dec): the design file's 20 mm inside the bar, or a thinner box
+# centred on the top edge, its height being the total of the part above and the part below. Any other than the
+# design file's makes the session a pilot (data/pilot/). The chosen box is in the config snapshot.
+BOX_SIZES = {
+    "20": {"cue_box_mm": 20.0, "cue_box_place": "inside"},
+    "10": {"cue_box_mm": 10.0, "cue_box_place": "centered"},  # 5 mm above the top edge + 5 mm below
+    "6": {"cue_box_mm": 6.0, "cue_box_place": "centered"},  # 3 + 3
+}
+
+
+def box_size_name(cfg: ExperimentConfig) -> str:
+    """The BOX_SIZES name of the config's cue box, or "custom"."""
+    for name, values in BOX_SIZES.items():
+        if all(getattr(cfg, key) == value for key, value in values.items()):
+            return name
+    return "custom"
+
+
 # Pilot level sets (Ada, 20 Dec): --levels picks delta_max_pct; without it the design file's value is used.
 # With n_levels 7 each gives three magnitudes per sign. The chosen value is saved in the config snapshot.
 LEVEL_SETS = {
@@ -102,6 +120,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--levels", choices=sorted(LEVEL_SETS), help="Pilot level set (default: the design file's levels)."
     )
     parser.add_argument("--hand", choices=("left", "right"), help="The participant's exploring hand.")
+    parser.add_argument(
+        "--box",
+        choices=sorted(BOX_SIZES, key=float, reverse=True),
+        help="Cue box height in mm (pilot): 20 = the bar's top 20 mm (design file); 10 or 6 = centred on the top edge.",
+    )
     parser.add_argument("--windowed", action="store_true", help="Use a debug window instead of fullscreen.")
     parser.add_argument("--yes", action="store_true", help="Start without waiting for Enter.")
     return parser.parse_args(argv)
@@ -116,6 +139,7 @@ def session_config(
     cue_shape: str | None = None,
     noise_volume: float | None = None,
     overrides: dict | None = None,
+    box: str | None = None,
 ) -> ExperimentConfig:
     """The design file with only the participant, the cue (and, if given, the hand, a pilot level set and the cue's
     shape, config.CUE_SHAPES, and the masking noise level) changed. ``overrides`` are the settings changed in the
@@ -132,6 +156,9 @@ def session_config(
         cfg = replace(cfg, delta_max_pct=LEVEL_SETS[levels], pilot_session=True)
     if cue_shape is not None:
         cfg = replace(cfg, **CUE_SHAPES[cue_shape])
+    if box is not None:
+        sized = replace(cfg, **BOX_SIZES[box])
+        cfg = sized if sized == cfg else replace(sized, pilot_session=True)
     if overrides:
         changed = {key: value for key, value in overrides.items() if key not in LAUNCHER_KEYS}
         if any(getattr(cfg, key) != value for key, value in changed.items()):
@@ -229,6 +256,7 @@ def summary(cfg: ExperimentConfig, condition: str) -> str:
         force = "off"
     where = cfg.cue_port if cfg.cue_connection == "usb" else cfg.cue_device_name
     cue = f"on, {cfg.cue_connection} ({where}), shape {cue_shape_name(cfg)}" if cfg.cue_enabled else "off"
+    cue += f"; box {cfg.cue_box_mm:g} mm {cfg.cue_box_place}"
     if cfg.mixed_conditions:
         cue += f"; conditions {', '.join(cfg.conditions)}, EVC shift {cfg.cue_conflict_mm:+g} mm (temporary)"
     noise = f"{cfg.masking_noise_type}, volume {cfg.masking_noise_volume:g}" if cfg.masking_noise else "off"
@@ -267,7 +295,7 @@ def run(argv: list[str] | None = None, data_dir: Path = data_logger.DATA_DIR) ->
     args = parse_args(argv)
     try:
         cfg = session_config(
-            args.config, args.participant, args.condition, args.hand, args.levels
+            args.config, args.participant, args.condition, args.hand, args.levels, box=args.box
         )
     except (OSError, ValueError, TypeError) as exc:
         print(f"ERROR: cannot use {args.config}: {exc}")

@@ -40,6 +40,8 @@ from .start import (
     SESSION_CONFIG,
     condition_of,
     condition_of_snapshot,
+    BOX_SIZES,
+    box_size_name,
     cue_shape_name,
     level_set_name,
     main_trial_count,
@@ -70,6 +72,12 @@ RESUME_LABEL = "Yarım kalan oturumu kaldığı yerden sürdür"
 CUE_SHAPE_LABELS = {
     "pulses": "Çift darbe (200 Hz, 2 × 25 ms)",
     "click": "Sönümlü tık (150 Hz, 40 ms)",
+}
+# The cue box's sizes to try (Ada, 30 Dec; start.BOX_SIZES). The first is the design file's.
+BOX_LABELS = {
+    "20": "20 mm: çubuğun en üst 20 mm'si",
+    "10": "10 mm: üst kenarın 5 mm üstü + 5 mm altı",
+    "6": "6 mm: üst kenarın 3 mm üstü + 3 mm altı",
 }
 CUE_SHAPE_SHORT = {"pulses": "çift darbe", "click": "sönümlü tık", "custom": "özel (gelişmiş ayarlar)"}
 NOISE_LABELS = {"white": "beyaz", "brown": "kahverengi (brown)"}
@@ -255,6 +263,15 @@ def check_history(participant: str, condition: str, sessions: list[PastSession])
     return Check("Önceki oturumlar", OK, f"Daha önce: {done}.")
 
 
+def check_box(cfg: ExperimentConfig) -> Check:
+    """Warn when the cue box is not the design file's 20 mm (Ada, 30 Dec): fine for trying out, a pilot session."""
+    box = box_size_name(cfg)
+    if box == "20":
+        return Check("Kutucuk", OK, BOX_LABELS[box] + " (tasarım dosyasındaki).")
+    label = BOX_LABELS.get(box, f"{cfg.cue_box_mm:g} mm, {cfg.cue_box_place}")
+    return Check("Kutucuk", WARN, f"PİLOT: {label}. Oturum data/pilot/ altına kaydedilir.")
+
+
 def check_noise(cfg: ExperimentConfig, design_volume: float) -> Check:
     """Warn when the bar moved the noise level away from the design file's: fine for a pilot, not for real data."""
     if not cfg.masking_noise:
@@ -329,6 +346,8 @@ def design_summary(cfg: ExperimentConfig) -> str:
     )
     if cfg.cue_enabled:
         text += f"\nTitreşim: {CUE_SHAPE_SHORT[cue_shape_name(cfg)]}, {cue_pattern_text(cfg)}"
+        box = box_size_name(cfg)
+        text += f"\nKutucuk: {BOX_LABELS[box] if box in BOX_LABELS else f'{cfg.cue_box_mm:g} mm, {cfg.cue_box_place}'}"
     return text
 
 
@@ -414,6 +433,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     resume_var = tk.BooleanVar(value=False)
     hand_var = tk.StringVar(value="")
     shape_var = tk.StringVar(value=next(iter(CUE_SHAPE_LABELS)))  # the design file's pattern by default
+    box_var = tk.StringVar(value=next(iter(BOX_LABELS)))  # the design file's 20 mm by default
     design_volume = design_noise_volume()
     noise_var = tk.DoubleVar(value=design_volume)
     windowed_var = tk.BooleanVar(value=False)
@@ -475,6 +495,13 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     shape_buttons = []
     for key, label in CUE_SHAPE_LABELS.items():
         button = ttk.Radiobutton(shape_row, text=label, value=key, variable=shape_var, style="Big.TRadiobutton")
+        button.pack(anchor="w")
+        shape_buttons.append(button)
+    tk.Label(shape_row, text="Kutucuk yüksekliği (20 mm dışındakiler pilot sayılır):", font=("TkDefaultFont", 11)).pack(
+        anchor="w", pady=(6, 0)
+    )
+    for key, label in BOX_LABELS.items():
+        button = ttk.Radiobutton(shape_row, text=label, value=key, variable=box_var, style="Big.TRadiobutton")
         button.pack(anchor="w")
         shape_buttons.append(button)
 
@@ -585,8 +612,14 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
             shape_var.get() if with_cue else None,
             noise_var.get(),
             overrides,
+            box=box_var.get(),
         )
-        checks = [*readiness(cfg, condition_var.get()), check_noise(cfg, design_volume), check_advanced(overrides)]
+        checks = [
+            *readiness(cfg, condition_var.get()),
+            check_box(cfg),
+            check_noise(cfg, design_volume),
+            check_advanced(overrides),
+        ]
         return cfg, checks, None
 
     def refresh(*_args) -> None:
@@ -699,7 +732,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
 
     start_button.configure(command=on_start)
     noise_var.trace_add("write", on_noise_change)
-    for var in (participant_var, condition_var, hand_var, shape_var, resume_var):
+    for var in (participant_var, condition_var, hand_var, shape_var, box_var, resume_var):
         var.trace_add("write", refresh)
     refresh()
     root.mainloop()
