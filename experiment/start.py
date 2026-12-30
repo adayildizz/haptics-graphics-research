@@ -1,8 +1,8 @@
 """Start one real session with a single command.
 
-    python -m experiment.start P01            # the session: E, V, EV and EV conflict trials mixed (Ada, 29 Dec)
+    python -m experiment.start P01 ea         # one condition of the paper's table: ea (E), v (V), cue (EV), conflict
     python -m experiment.start P01 --resume   # go on with P01's newest session where it stopped
-    python -m experiment.start P01 ea         # one condition only (pilots): ea, v, cue (EV) or conflict
+    python -m experiment.start P01 mixed      # all four mixed trial by trial (29 Dec; not in the launcher)
 
 The design comes from one file (``configs/session.yaml`` by default). The command changes only the participant
 and the condition settings in it, so the conditions cannot differ in anything else. Before the session starts it prints a summary, refuses to start if the force sensor is on and
@@ -108,7 +108,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "condition",
         nargs="?",
-        default="mixed",
         choices=sorted(CONDITIONS),
         help="ea (E): EA only; v (V): vibration only, EA off; cue (EV): both; conflict (EV conflict): the box moved.",
     )
@@ -127,7 +126,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--windowed", action="store_true", help="Use a debug window instead of fullscreen.")
     parser.add_argument("--yes", action="store_true", help="Start without waiting for Enter.")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.condition is None and not args.resume:
+        parser.error("the condition is needed (ea, v, cue or conflict), unless --resume")
+    return args
 
 
 def session_config(
@@ -295,7 +297,7 @@ def run(argv: list[str] | None = None, data_dir: Path = data_logger.DATA_DIR) ->
     args = parse_args(argv)
     try:
         cfg = session_config(
-            args.config, args.participant, args.condition, args.hand, args.levels, box=args.box
+            args.config, args.participant, args.condition or "ea", args.hand, args.levels, box=args.box
         )
     except (OSError, ValueError, TypeError) as exc:
         print(f"ERROR: cannot use {args.config}: {exc}")

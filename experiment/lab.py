@@ -2,9 +2,8 @@
 
     python -m experiment.lab        (or double-click "Deneyi Baslat.bat" on the lab PC)
 
-The operator fills in the participant code, the exploring hand and the cue's shape (the design file's double pulse
-or the decaying click, config.CUE_SHAPES). There is no condition to choose: every session runs the paper's four
-conditions (E, V, EV, EV conflict) mixed in a random order (Ada, 29 Dec). A session that stopped part-way can be
+The operator fills in the participant code, the condition (one of the paper's table: E, V, EV, EV conflict; Ada,
+30 Dec), the exploring hand and the cue's shape and box size (config.CUE_SHAPES, start.BOX_SIZES). A session that stopped part-way can be
 resumed where it stopped (resume.py). Everything else comes from the design file (``configs/session.yaml``), exactly
 as ``python -m experiment.start`` uses it. The window checks
 what it can before the start (calibration file, NI card, ESP32 on USB, earlier sessions of this participant)
@@ -53,20 +52,17 @@ from .start import (
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 CONDITION_LABELS = {
-    "mixed": "E, V, EV, EV çelişki (karışık)",
-    "v": "V: sadece titreşim (EA kapalı)",
-    "conflict": "EV çelişki",
-    "ea": "Sadece EA",
-    "cue": "EA + titreşim (üst kenar darbesi)",
+    "ea": "E: sadece elektrovibrasyon",
+    "v": "V: sadece titreşim (elektrovibrasyon kapalı)",
+    "cue": "EV: elektrovibrasyon + titreşim",
+    "conflict": "EV çelişki: referans çubuğun kutucuğu kaydırılmış",
+    "mixed": "E, V, EV, EV çelişki (karışık)",  # earlier sessions; still there from the command line
     "hybrid": "Hibrit (titreşim rastgele yarısında)",  # cue_hybrid: earlier sessions only, not offered
 }
-LAUNCH_CONDITION = "mixed"  # Ada, 29 Dec: the paper's four conditions mixed in every session; nothing to choose
-# What the launcher says about them (config.TRIAL_CONDITIONS; the conflict's shift is cue_conflict_mm).
-MIXED_TEXT = (
-    "E: sadece elektrovibrasyon  ·  V: sadece titreşim (EA kapalı)\n"
-    "EV: ikisi birlikte  ·  EV çelişki: referans çubuğun kutucuğu {shift:g} mm {way} (geçici)\n"
-    "Hepsi aynı oturumda, rastgele sırayla; her biri {per} deneme."
-)
+# Ada, 30 Dec: the operator picks one condition of the paper's table per session; inside it the levels and the
+# reference side come in a random order (70 trials). (29 Dec's mixed session stays in start for the command line.)
+LAUNCH_CONDITIONS = ("ea", "v", "cue", "conflict")
+CONFLICT_HINT = "Kayma {shift:g} mm {way} (geçici, hoca karar verene kadar). Alıştırma kaymasız EV ile yapılır."
 RESUME_LABEL = "Yarım kalan oturumu kaldığı yerden sürdür"
 # The cue's two shapes (config.CUE_SHAPES; Ada, 20 Dec: both tried in the lab). The first is the default.
 CUE_SHAPE_LABELS = {
@@ -246,11 +242,7 @@ def check_cue(cfg: ExperimentConfig, ports=None) -> Check:
 
 
 def check_history(participant: str, condition: str, sessions: list[PastSession]) -> Check:
-    """Earlier sessions. Single-condition sessions (pilots) keep the old order: EA only first (Ada, 14 Dec)."""
-    if condition in ("cue", "v", "conflict") and not any(s.condition == "ea" for s in sessions):
-        return Check(
-            "Koşul sırası", WARN, f"{participant} için önce Sadece EA oturumu yapılır; bu kodla EA kaydı yok."
-        )
+    """Earlier sessions of this participant; a warning if this condition was done already."""
     if not sessions:
         return Check("Önceki oturumlar", OK, "Bu katılımcının kaydı yok: ilk oturum.")
     done = ", ".join(f"{CONDITION_LABELS[s.condition]}{s.cue_shape_suffix} ({s.trials} deneme)" for s in sessions)
@@ -429,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     style.configure("Small.TLabel", foreground="#555555", font=("TkDefaultFont", 10))
 
     participant_var = tk.StringVar()
-    condition_var = tk.StringVar(value=LAUNCH_CONDITION)
+    condition_var = tk.StringVar(value="")
     resume_var = tk.BooleanVar(value=False)
     hand_var = tk.StringVar(value="")
     shape_var = tk.StringVar(value=next(iter(CUE_SHAPE_LABELS)))  # the design file's pattern by default
@@ -473,9 +465,13 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     entry.pack(anchor="w", pady=(4, 12))
     entry.focus_set()
 
-    tk.Label(frame, text="2. Koşullar (seçim yok)", font=base).pack(anchor="w")
-    mixed_label = ttk.Label(frame, justify="left", wraplength=580, font=("TkDefaultFont", 12))
-    mixed_label.pack(anchor="w", padx=12)
+    tk.Label(frame, text="2. Koşul", font=base).pack(anchor="w")
+    for key in LAUNCH_CONDITIONS:
+        ttk.Radiobutton(
+            frame, text=CONDITION_LABELS[key], value=key, variable=condition_var, style="Big.TRadiobutton"
+        ).pack(anchor="w", padx=12)
+    conflict_hint = ttk.Label(frame, style="Small.TLabel", justify="left", wraplength=520)
+    conflict_hint.pack(anchor="w", padx=36)
     resume_check = ttk.Checkbutton(frame, text=RESUME_LABEL, variable=resume_var, style="Big.TCheckbutton")
     resume_check.pack(anchor="w", padx=12, pady=(6, 0))
     resume_hint = ttk.Label(frame, style="Small.TLabel", justify="left", wraplength=560)
@@ -599,6 +595,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
                 *readiness(resumed, condition_of(resumed))[1:],
             ]
             return resumed, checks, None
+        if not condition_var.get():
+            return None, [], "Koşulu seç."
         if not hand_var.get():
             return None, [], "Keşif elini seç."
         with_cue = condition_var.get() in WITH_CUE
@@ -624,13 +622,13 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
 
     def refresh(*_args) -> None:
         clear_button.configure(state="normal" if ADVANCED_OVERRIDES.exists() else "disabled")
+        uses_box = condition_var.get() in WITH_CUE and not resume_var.get()
         for button in shape_buttons:
-            button.configure(state="disabled" if resume_var.get() else "normal")
+            button.configure(state="normal" if uses_box else "disabled")
         try:
-            design = session_config(SESSION_CONFIG, "X", LAUNCH_CONDITION, overrides=read_overrides())
-            per = main_trial_count(design)[0] // max(len(design.conditions), 1)
-            way = "yukarıda" if design.cue_conflict_mm > 0 else "aşağıda"
-            mixed_label.configure(text=MIXED_TEXT.format(shift=abs(design.cue_conflict_mm), way=way, per=per))
+            design = session_config(SESSION_CONFIG, "X", "conflict", overrides=read_overrides())
+            way = "yukarı" if design.cue_conflict_mm > 0 else "aşağı"
+            conflict_hint.configure(text=CONFLICT_HINT.format(shift=abs(design.cue_conflict_mm), way=way))
         except Exception:  # the checks below show what is wrong with the design file
             pass
         for child in checks_frame.winfo_children():

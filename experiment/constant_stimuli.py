@@ -201,7 +201,8 @@ def trial_condition(cfg: ExperimentConfig, spec: TrialSpec) -> str:
         return "V"
     if not trial.cue_enabled:
         return "E"
-    return "EVC" if trial.cue_conflict else "EV"
+    # A conflict session's practice runs without the shift (Ada, 30 Dec): that is EV.
+    return "EVC" if trial.cue_conflict and spec.cue_shift_mm else "EV"
 
 
 def _mixed_sequence(cfg: ExperimentConfig, rng: random.Random) -> list[TrialSpec]:

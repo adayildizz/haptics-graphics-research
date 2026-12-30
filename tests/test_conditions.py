@@ -139,3 +139,28 @@ def test_the_start_command_resumes_the_newest_session(tmp_path, monkeypatch, cap
     assert start.run(["P01", "--resume", "--yes"], data_dir=tmp_path) in (0, None) or launched
     assert launched["cfg"].resume_session == "P01_20261229_100000"
     assert "70/280 trials done, 210 to go" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("condition, name", [("ea", "E"), ("v", "V"), ("cue", "EV"), ("conflict", "EVC")])
+def test_one_condition_per_session_with_levels_and_sides_in_a_random_order(condition, name):
+    """Ada, 30 Dec: the launcher picks one condition; inside it 7 levels x 10 trials, sides balanced, shuffled."""
+    cfg = start.session_config(start.SESSION_CONFIG, "P01", condition, "right")
+    trials = cs.build_trial_sequence(cfg, 4)
+    assert len(trials) == 70
+    assert set(collections.Counter((round(t.level_pct, 2), t.reference_side) for t in trials).values()) == {5}
+    assert {trial_condition(cfg, t) for t in trials} == {name}
+    assert [round(t.level_pct, 2) for t in trials] != [round(t.level_pct, 2) for t in cs.build_trial_sequence(cfg, 5)]
+    practice = cs.build_practice_sequence(cfg, random.Random(0))
+    # Practice: the same condition, but a conflict session practises without the shift (EV).
+    assert {trial_condition(cfg, t) for t in practice} == {"EV" if name == "EVC" else name}
+    assert all(trial_config(cfg, t).cue_box_shift_mm == 0.0 for t in practice)
+
+
+def test_a_stopped_single_condition_session_resumes_too(tmp_path):
+    cfg = replace(start.session_config(start.SESSION_CONFIG, "P01", "v", "left"), rng_seed=None)
+    schedule = cs.build_trial_sequence(cfg, 8)
+    _write_session(tmp_path, "P01_20261230_100000", cfg, 8, [(spec, "answered") for spec in schedule[:30]])
+    resumed, done, total = resume.resume_config(tmp_path, "P01_20261230_100000")
+    assert (done, total) == (30, 70) and start.condition_of(resumed) == "v"
+    pending = resume.remaining(resumed, 8, resume.done_rows(resume.chain(tmp_path, "P01_20261230_100000")))
+    assert [p.spec for p in pending] == schedule[30:]

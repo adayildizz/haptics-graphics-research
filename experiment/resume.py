@@ -85,8 +85,7 @@ def remaining(cfg: ExperimentConfig, seed: int, done: list[dict]) -> list[consta
     pending = []
     for scheduled in constant_stimuli.build_schedule(cfg, seed):
         spec = scheduled.spec
-        condition = spec.condition or (constant_stimuli.trial_condition(cfg, spec) if cfg.mixed_conditions else None)
-        key = _key(spec.level_pct, spec.reference_side, condition, spec.cue_shift_mm)
+        key = _key(spec.level_pct, spec.reference_side, constant_stimuli.trial_condition(cfg, spec), spec.cue_shift_mm)
         if left[key] > 0:
             left[key] -= 1
             continue

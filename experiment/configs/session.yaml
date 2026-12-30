@@ -1,9 +1,9 @@
-# The design file for real sessions, started with python -m experiment.start PARTICIPANT (E, V, EV, EVC mixed).
+# The design file for real sessions, started with python -m experiment.start PARTICIPANT ea|v|cue|conflict.
 # Same as default.yaml except these values. Ada's recorded decisions: base_height_mm 100 (bar_width_mm 20 is now the default too),
 # force_sensor true. Proposed 20 Dec, to confirm: blind_test_mode true (the operator's screen does not show which
 # bar is taller during data sessions).
 # Levels: +-10/20/30 % for the 21 Dec pilot (Ada, 20 Dec), and 0 % (both bars equal) as the 7th level (Ada, 29 Dec).
-# cue_enabled, ea_enabled and mixed_conditions are set by the start command from the condition; the values here are not used.
+# cue_enabled, ea_enabled, cue_conflict and mixed_conditions are set by the start command from the condition (the launcher: E, V, EV, EV conflict); the values here are not used.
 
 base_height_mm: 100.0
 bar_width_mm: 20.0
@@ -19,7 +19,7 @@ catch_trial_pct: 0.0              # no catch trials (Ada, 20 Dec): the main bloc
 feedback: false
 n_practice_trials: 16
 practice_easiest_levels: 2       # practice uses the 2 largest |level| magnitudes, both signs: +-20% and +-30%
-break_every_n_trials: 70         # Ada, 29 Dec: 4 conditions x 70 = 280 trials; a break every 70 (P goes on)
+break_every_n_trials: 0          # 0 = no break screens: one condition is 70 trials (Ada, 30 Dec)
 response_timeout_s: 30.0         # response time limit, practice trials included
 max_trial_attempts: 3            # incl. the first showing; caps the timeout-retry loop
 practice_voice_feedback: true
@@ -46,8 +46,8 @@ cue_box_mm: 20.0                 # the box's height (the professor, 29 Dec); as 
 cue_box_place: centered          # Ada, 30 Dec: centred on the top edge, 10 mm above + 10 mm below | inside | above
 cue_box_play: repeat             # repeat: again and again while inside | enter: once on getting in
 cue_box_rest_ms: 50.0            # after each pattern, this long before the next may start (fast in and out)
-# The paper's conditions (Ada, 29 Dec), mixed in one session in a random order: E (EA only), V (the box alone, EA
-# off), EV (both), EVC (EV with the reference bar's box moved). experiment.start sets mixed_conditions.
+# The paper's conditions (Ada, 30 Dec: one per session, picked in the launcher): E (EA only), V (the box alone, EA
+# off), EV (both), EVC (EV with the reference bar's box moved). conditions and practice_conditions apply to "mixed" only.
 conditions: [E, V, EV, EVC]
 practice_conditions: [E, V, EV]  # practice has feedback, so no conflict trials
 cue_conflict_mm: 10.0            # TEMPORARY until the professor decides: EVC moves the reference box this far up (- = down)
