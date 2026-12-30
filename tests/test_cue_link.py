@@ -436,7 +436,9 @@ def test_main_opens_the_cue_link_names_it_on_the_start_screen_and_closes_it(monk
     from experiment import signal_scheduler, stimulus
 
     cue_config = tmp_path / "cue.yaml"
-    cue_config.write_text(CONFIG_PATH.read_text().replace("cue_enabled: false", "cue_enabled: true"))
+    cue_config.write_text(
+        CONFIG_PATH.read_text().replace("cue_enabled: false", "cue_enabled: true").replace("cue_preset: 4", "cue_preset: 0")
+    )  # the PATTERN line (firmware/esp32_cue); BarTopCues' P and V lines: test_bar_top_cues.py
     monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
     monkeypatch.setattr("sys.argv", ["experiment.main", "--config", str(cue_config), "--participant", "T1", "--windowed"])
     monkeypatch.setattr(stimulus, "connect_hardware", lambda _cfg: None)
@@ -488,7 +490,9 @@ def test_main_says_when_the_esp32_does_not_confirm_the_pattern(monkeypatch, tmp_
     from experiment import signal_scheduler, stimulus
 
     cue_config = tmp_path / "cue.yaml"
-    cue_config.write_text(CONFIG_PATH.read_text().replace("cue_enabled: false", "cue_enabled: true"))
+    cue_config.write_text(
+        CONFIG_PATH.read_text().replace("cue_enabled: false", "cue_enabled: true").replace("cue_preset: 4", "cue_preset: 0")
+    )  # the PATTERN line (firmware/esp32_cue); BarTopCues' P and V lines: test_bar_top_cues.py
     monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
     monkeypatch.setattr("sys.argv", ["experiment.main", "--config", str(cue_config), "--participant", "T2", "--windowed"])
     monkeypatch.setattr(stimulus, "connect_hardware", lambda _cfg: None)
@@ -507,6 +511,34 @@ def test_main_says_when_the_esp32_does_not_confirm_the_pattern(monkeypatch, tmp_
     assert shown[0].endswith("Cue: connected, pattern 2 x 25 ms at 200 Hz, 0.295 - NOT confirmed (old firmware?).")
     (snapshot_path,) = tmp_path.rglob("T2_*_config.json")
     assert [entry["state"] for entry in json.loads(snapshot_path.read_text())["cue_pattern_log"]] == ["no reply"]
+
+
+def test_main_sends_bar_top_cues_preset_and_warns_when_it_is_limited(monkeypatch, tmp_path, capsys):
+    from experiment import signal_scheduler, stimulus
+
+    cue_config = tmp_path / "cue.yaml"
+    cue_config.write_text(CONFIG_PATH.read_text().replace("cue_enabled: false", "cue_enabled: true"))
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    monkeypatch.setattr("sys.argv", ["experiment.main", "--config", str(cue_config), "--participant", "T3", "--windowed"])
+    monkeypatch.setattr(stimulus, "connect_hardware", lambda _cfg: None)
+    monkeypatch.setattr(data_logger, "ensure_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(signal_scheduler, "exit_cleanly_on_sigterm", lambda: None)
+    limited = "P4 Sharp click | 300 Hz | linear fall | 1 x 10 ms | requested 0.200 Vrms | est 0.150 Vrms / 0.535 Vpk LIMITED"
+    transport = FakeTransport(reply=lambda data: limited)  # BarTopCues' status line, below its peak limit
+    monkeypatch.setattr(cue_link_module, "transport_for", lambda *args: transport)
+    shown: list[str] = []
+    monkeypatch.setattr(main_module, "announce_or_exit", lambda _screen, message, *_a, **_k: shown.append(message) or False)
+
+    assert main_module.run() == 0
+
+    assert transport.written[:2] == [b"P 4\n", b"V 0.2\n"]  # never a PATTERN line
+    out = capsys.readouterr().out
+    assert "Pattern BarTopCues P4 Sharp click (300 Hz, 10 ms), 0.2 V rms (10 ms in all): confirmed" in out
+    assert "WARNING: the ESP32 plays the cue lower than asked" in out
+    assert "Cue: connected, pattern P4 Sharp click (300 Hz, 10 ms), 0.2 V rms - confirmed. LIMITED" in shown[0]
+    (snapshot_path,) = tmp_path.rglob("T3_*_config.json")
+    (logged,) = json.loads(snapshot_path.read_text())["cue_pattern_log"]
+    assert logged["line"] == "P 4 / V 0.2" and logged["state"] == "confirmed"
 
 
 # --- The pulse pattern, set from the PC -------------------------------------------------------------------------

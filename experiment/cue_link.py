@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass
 from typing import Protocol
 
-from .config import check_cue_pattern, cue_pattern_total_ms
+from .config import CUE_LEVEL_MAX_VRMS, CUE_PRESETS, check_cue_pattern, cue_pattern_total_ms, cue_preset_total_ms
 
 CONNECTIONS = ("usb", "bluetooth")
 DEVICE_NAME = "EA-CUE"
@@ -26,7 +26,7 @@ ESPRESSIF_USB_VID = 0x303A  # the ESP32-C3's own USB port reports this vendor ID
 # Other ESP32 boards reach USB through a USB-serial chip, which reports its own maker's vendor ID instead.
 USB_SERIAL_CHIPS = {0x1A86: "CH340/CH9102", 0x10C4: "CP210x", 0x0403: "FTDI"}
 PROBE_TIMEOUT_S = 2.5  # per port: long enough for a board that restarts when its port is opened (~1 s) to answer
-PROBE_LINE = b"PING\n"  # not a message: any version of the firmware answers 'ignored (usb): "PING"' and plays nothing
+PROBE_LINE = b"PING\n"  # not a message: esp32_cue answers 'ignored (usb): "PING"', BarTopCues "ERROR use P 1 to P 15."; neither plays
 USB_BAUD = 115200  # ignored by the ESP32-C3's own USB port, which runs at USB speed
 USB_WRITE_TIMEOUT_S = 0.05
 SCAN_TIMEOUT_S = 10.0
@@ -93,6 +93,13 @@ class CuePattern:
         """The text that sets this pattern on the ESP32 (without the newline): "PATTERN 200 2 25 30 0.2"."""
         return f"PATTERN {self.values}"
 
+    @property
+    def lines(self) -> tuple[str, ...]:
+        return (self.line,)
+
+    def parse_reply(self, reply: str | None, step: int) -> PatternStatus:
+        return parse_pattern_reply(reply, self)
+
     def short(self) -> str:
         """For the start screen: "2 x 25 ms at 200 Hz, 0.2" or "click 40 ms (decay 13 ms) at 150 Hz, 0.15"."""
         if self.is_click:
@@ -111,6 +118,77 @@ class CuePattern:
             f"{self.pulse_count} x {self.pulse_ms:g} ms{shape}{apart} at {self.frequency_hz:g} Hz, "
             f"amplitude {self.amplitude:g} ({self.total_ms:g} ms in all)"
         )
+
+
+_STATUS = re.compile(r"P(\d+) .*\| requested (\S+) Vrms \| est (\S+) Vrms / (\S+) Vpk( LIMITED)?")
+
+
+@dataclass(frozen=True)
+class CuePreset:
+    """BarTopCues' cue ``number`` (config.CUE_PRESETS) at ``level_vrms``: set with "P <n>", then "V <level>"."""
+
+    number: int
+    level_vrms: float
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.number <= len(CUE_PRESETS):
+            raise ValueError(f"cue_preset must be 1-{len(CUE_PRESETS)}, got {self.number!r}")
+        if not 0 < self.level_vrms <= CUE_LEVEL_MAX_VRMS:
+            raise ValueError(f"cue_level_vrms must be above 0 and at most {CUE_LEVEL_MAX_VRMS:g}, got {self.level_vrms!r}")
+
+    @classmethod
+    def from_config(cls, cfg) -> CuePreset:
+        return cls(cfg.cue_preset, cfg.cue_level_vrms)
+
+    @property
+    def name(self) -> str:
+        return CUE_PRESETS[self.number - 1][0]
+
+    @property
+    def total_ms(self) -> float:
+        return cue_preset_total_ms(self.number)
+
+    @property
+    def lines(self) -> tuple[str, ...]:
+        return (f"P {self.number}", f"V {self.level_vrms:g}")
+
+    @property
+    def line(self) -> str:
+        """Both lines, for logs and the start screen: "P 4 / V 0.2"."""
+        return " / ".join(self.lines)
+
+    def short(self) -> str:
+        """For the start screen: "P4 Sharp click (300 Hz, 10 ms), 0.2 V rms"."""
+        _, hz, pulse_ms, count, gap_ms = CUE_PRESETS[self.number - 1]
+        pulses = f"{count} x {pulse_ms:g} ms" if count > 1 else f"{pulse_ms:g} ms"
+        return f"P{self.number} {self.name} ({hz:g} Hz, {pulses}), {self.level_vrms:g} V rms"
+
+    def long(self) -> str:
+        return f"BarTopCues {self.short()} ({self.total_ms:g} ms in all)"
+
+    def parse_reply(self, reply: str | None, step: int) -> PatternStatus:
+        """What the answer to ``lines[step]`` says. BarTopCues answers each with its status line:
+        "P4 Sharp click | ... | requested 0.200 Vrms | est 0.200 Vrms / 0.451 Vpk" (and " LIMITED" when it plays
+        lower than asked)."""
+        if reply is None:
+            return PatternStatus(PATTERN_NO_REPLY, "no answer in time")
+        if reply.startswith("ignored") or reply.startswith("Unknown command"):
+            return PatternStatus(PATTERN_IGNORED, reply)
+        if reply.startswith("ERROR"):
+            return PatternStatus(PATTERN_ERROR, reply)
+        match = _STATUS.fullmatch(reply)
+        if match is None:
+            return PatternStatus(PATTERN_ERROR, f"unexpected answer: {reply}")
+        if int(match.group(1)) != self.number:
+            return PatternStatus(PATTERN_ERROR, f"the ESP32 has another cue: {reply}")
+        if step == len(self.lines) - 1 and not math.isclose(float(match.group(2)), self.level_vrms, abs_tol=5e-4):
+            return PatternStatus(PATTERN_ERROR, f"the ESP32 has another level: {reply}")
+        return PatternStatus(PATTERN_CONFIRMED, reply)
+
+
+def cue_setup_for(cfg) -> CuePattern | CuePreset:
+    """What the PC sends at connect: BarTopCues' cue and level (cue_preset 1-15), or the PATTERN line (0)."""
+    return CuePreset.from_config(cfg) if cfg.cue_preset else CuePattern.from_config(cfg)
 
 
 # The pattern currently in the firmware, and a single longer, lower pulse: the try-out's two candidates by default.
@@ -138,6 +216,11 @@ class PatternStatus:
     def confirmed(self) -> bool:
         return self.state == PATTERN_CONFIRMED
 
+    @property
+    def limited(self) -> bool:
+        """BarTopCues confirmed the cue but plays it lower than asked (its 0.60 V peak limit)."""
+        return self.confirmed and self.detail.endswith(" LIMITED")
+
     def label(self) -> str:
         """For the start screen."""
         return {
@@ -162,15 +245,17 @@ class PatternStatus:
 
 
 def is_pattern_reply(line: str) -> bool:
-    """Whether a line from the ESP32 answers a PATTERN line (OK / ERROR, or old firmware's "ignored")."""
+    """Whether a line from the ESP32 answers a setup line: PATTERN OK / ERROR, old firmware's "ignored", or
+    BarTopCues' answer to P and V (its status line, an ERROR, or "Unknown command")."""
     return line.startswith(
         (
             "PATTERN OK",
             "PATTERN ERROR",
-            'ignored (usb): "PATTERN',
-            "ignored (usb): line too long",
+            "ignored (usb)",
+            "ERROR",
+            "Unknown command",
         )
-    )
+    ) or _STATUS.fullmatch(line) is not None
 
 
 def parse_pattern_reply(reply: str | None, sent: CuePattern) -> PatternStatus:
@@ -224,13 +309,19 @@ class Transport(Protocol):
 
 
 async def set_pattern(
-    transport: Transport, pattern: CuePattern, reply_timeout_s: float = REPLY_TIMEOUT_S
+    transport: Transport, pattern: CuePattern | CuePreset, reply_timeout_s: float = REPLY_TIMEOUT_S
 ) -> PatternStatus:
-    """Send ``pattern`` over a connected ``transport`` and say what became of it."""
-    reply = await transport.send_pattern(f"{pattern.line}\n".encode("ascii"), reply_timeout_s)
-    if not transport.reads_replies:
-        return PatternStatus(PATTERN_UNCHECKED)
-    return parse_pattern_reply(reply, pattern)
+    """Send ``pattern``'s line(s) over a connected ``transport`` and say what became of them (the first that
+    failed, or the last answer)."""
+    status = PatternStatus(PATTERN_UNCHECKED)
+    for step, line in enumerate(pattern.lines):
+        reply = await transport.send_pattern(f"{line}\n".encode("ascii"), reply_timeout_s)
+        if not transport.reads_replies:
+            continue
+        status = pattern.parse_reply(reply, step)
+        if not status.confirmed:
+            return status
+    return status
 
 
 class BleakTransport:
@@ -286,7 +377,11 @@ def usb_candidates(ports) -> list:
 
 def is_firmware_line(line: str) -> bool:
     """Whether a line comes from the cue firmware (any version): its start-up line, or its answer to any line."""
-    return line.startswith(("ignored (usb)", "PATTERN OK", "PATTERN ERROR")) or "ready on USB" in line
+    return (
+        line.startswith(("ignored (usb)", "PATTERN OK", "PATTERN ERROR", "ERROR use P", "Ready. Send LIST"))
+        or "ready on USB" in line
+        or _STATUS.fullmatch(line) is not None
+    )
 
 
 def probe_port(name: str, timeout_s: float | None = None) -> bool:
@@ -404,7 +499,7 @@ class SerialTransport:
                 raw, pending = pending.split(b"\n", 1)
                 if is_firmware_line(raw.decode("ascii", "replace").strip()):
                     return
-            if b"ready on USB" in pending:
+            if b"ready on USB" in pending or b"Ready. Send LIST" in pending:
                 return
 
     async def write(self, data: bytes) -> None:

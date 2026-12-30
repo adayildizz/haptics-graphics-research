@@ -263,7 +263,8 @@ def test_the_two_cue_shapes_are_valid_and_the_first_is_the_design_files():
 
     from experiment.config import CUE_SHAPES
 
-    assert list(CUE_SHAPES) == ["pulses", "click"]
+    assert list(CUE_SHAPES)[:2] == ["pulses", "click"]
+    assert list(CUE_SHAPES)[2:] == [f"P{n}" for n in range(1, 16)]  # BarTopCues (30 Dec)
     for values in CUE_SHAPES.values():
         replace(cue_config(), **values)  # passes validation, incl. shorter than cue_min_interval_ms
     cfg = cue_config()

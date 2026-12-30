@@ -133,6 +133,8 @@ FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
         ("cue_gap_ms", "Darbeler arası boşluk (ms)", "float"),
         ("cue_amplitude", "Genlik (tam ölçeğin oranı)", "float"),
         ("cue_decay_ms", "Sönüm süresi (ms, 0 = düz darbe)", "float"),
+        ("cue_preset", "BarTopCues titreşimi (1-15, 0 = PATTERN)", "int"),
+        ("cue_level_vrms", "BarTopCues seviyesi (V rms)", "float"),
     ]),
 ]
 
@@ -296,6 +298,12 @@ FIELD_HELP: dict[str, str] = {
     "(laboratuvardaki diğer ESP32 kodunun tıkı: 150 Hz, 40 ms, 13 ms, 0.15). Başlatıcıdaki 'Titreşim deseni' "
     "seçimi bunu ve üstteki desen ayarlarını birlikte değiştirir. Sönümlü tık için ESP32'ye yeni firmware "
     "yüklenmiş olmalı; eskisi PATTERN satırını reddeder.",
+    "cue_preset": "BarTopCues firmware'inin (firmware/BarTopCues) hazır titreşimlerinden biri: 1-15; PC bağlanınca "
+    "'P <n>' gönderir ve kutucuk kilidini bu titreşimin süresine göre ayarlar. 0 ise üstteki desen ayarları PATTERN "
+    "satırıyla gönderilir (eski firmware/esp32_cue). Başlatıcıdaki 'Titreşim' seçimi bunu değiştirir.",
+    "cue_level_vrms": "BarTopCues'a 'V <seviye>' ile gönderilen seviye, V rms: 0'dan büyük, en çok 0.60 (firmware'in "
+    "sınırı). Firmware tepe değeri 0.60 V'u geçirmez; ulaşamazsa daha düşük çalar ve LIMITED yazar, başlangıç "
+    "ekranı da bunu gösterir. Osiloskopla ölçün.",
     "blind_test_mode": "Dokunulacak iki sütun tam ekran yüksekliğinde beyaz şeritlerle işaretlenir "
     "(konumlarını bulmak kör bir arama olmasın diye), ama şeritlerin içindeki gerçek yükseklik "
     "çubukları hiç çizilmez -- yükseklik test edilen şey olduğu için ekrandan okunamamalı, sadece "

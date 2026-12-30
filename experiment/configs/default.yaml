@@ -54,6 +54,8 @@ cue_pulse_ms: 25.0               # each pulse, 10-100 ms
 cue_gap_ms: 30.0                 # between two pulses, 0-100 ms; the whole pattern must be shorter than cue_min_interval_ms
 cue_amplitude: 0.295             # fraction of the amplifier's full scale (~3.0 V peak to peak); at most 0.3
 cue_decay_ms: 0.0               # 0: flat bursts; >0: decaying click (the launcher's "Sönümlü tık": 150 Hz, 1 x 40 ms, 0.15, 13)
+cue_preset: 4                   # BarTopCues (30 Dec): its cue 1-15, sent as "P 4" (4: Sharp click, its start-up cue); 0: the PATTERN line above (old firmware)
+cue_level_vrms: 0.20            # BarTopCues: level in V rms, sent as "V 0.2" (its start-up level; its limit 0.60 V rms, 0.60 V peak)
 
 carrier_freq_hz: 125.0
 voltage_peak: 4.0

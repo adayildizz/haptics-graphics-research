@@ -708,10 +708,10 @@ def run() -> int:
     cue_link = None
     cue_status = ""
     if cfg.uses_esp32:  # the top-edge cue: one link to the ESP32
-        from .cue_link import CueLink, CuePattern, describe, transport_for
+        from .cue_link import CueLink, cue_setup_for, describe, transport_for
 
         where = describe(cfg.cue_connection, cfg.cue_port, cfg.cue_device_name)
-        pattern = CuePattern.from_config(cfg)
+        pattern = cue_setup_for(cfg)  # BarTopCues' P and V lines, or the PATTERN line (cue_preset 0)
         print(f"Haptuator cue: connecting to the ESP32 over {where} ...")
         cue_link = CueLink(
             transport_for(cfg.cue_connection, cfg.cue_port, cfg.cue_device_name),
@@ -727,6 +727,9 @@ def run() -> int:
             print(f"Haptuator cue: connected over {where}. Pattern {pattern.long()}: {status.explanation()}.")
             if not status.confirmed:
                 print(f"WARNING: the Haptuator cue pattern is not confirmed ({pattern.line}).")
+            if status.limited:
+                cue_status += " LIMITED: played lower than asked."
+                print(f"WARNING: the ESP32 plays the cue lower than asked (its peak limit): {status.detail}")
         else:
             cue_status = f"\nCue: NOT connected! Pattern {pattern.short()} is sent when it connects."
             print(f"WARNING: Haptuator cue not connected ({cue_link.last_error or 'timed out'}); still trying.")

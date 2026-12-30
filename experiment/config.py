@@ -67,14 +67,49 @@ CUE_AMPLITUDE_MAX = 0.3
 # Decaying click (Ada, 20 Dec: the lab's other ESP32 sketch, as a second mode): cue_decay_ms above 0 shapes each pulse
 # as a 2 ms rise, exp(-t / cue_decay_ms) and a 5 ms fade at the end (fixed in the firmware). 0 keeps flat bursts.
 CUE_DECAY_MS_RANGE = (1.0, 100.0)
+# BarTopCues (firmware/BarTopCues, Ada's lab colleague, 30 Dec): 15 ready-made cues, picked with "P <n>", played at
+# "V <level>" V rms. Its table, in the firmware's order: name, frequency (Hz), pulse (ms), pulses, gap (ms). Keep it
+# the same as the firmware's presets[] (tests/test_bar_top_cues.py compares them). cue_preset 0 sends the PATTERN line
+# instead (firmware/esp32_cue); BarTopCues refuses that line above 0.20 of full scale.
+CUE_PRESETS = (
+    ("Original click", 150.0, 40.0, 1, 0.0),
+    ("Soft click", 150.0, 10.0, 1, 0.0),
+    ("Short click", 150.0, 10.0, 1, 0.0),
+    ("Sharp click", 300.0, 10.0, 1, 0.0),
+    ("High click", 450.0, 10.0, 1, 0.0),
+    ("Low tap", 90.0, 30.0, 1, 0.0),
+    ("Long click", 150.0, 30.0, 1, 0.0),
+    ("Long sharp click", 300.0, 30.0, 1, 0.0),
+    ("Rounded click", 200.0, 20.0, 1, 0.0),
+    ("Double click", 300.0, 10.0, 2, 30.0),
+    ("Double tap", 150.0, 30.0, 2, 10.0),
+    ("Lab double", 200.0, 25.0, 2, 30.0),
+    ("Impact", 90.0, 150.0, 1, 0.0),
+    ("Wrist buzz", 230.0, 100.0, 1, 0.0),
+    ("High buzz", 300.0, 80.0, 1, 0.0),
+)
+# The firmware's own limits, kept as they are until Ada decides (30 Dec): V 0..0.60 V rms, and every sample at most
+# 0.60 V peak (1 dB margin); a level it cannot reach is played lower and reported as LIMITED.
+CUE_LEVEL_MAX_VRMS = 0.60
+CUE_LEVEL_DEFAULT_VRMS = 0.20  # the firmware's start-up level
+
+
+def cue_preset_total_ms(number: int) -> float:
+    """How long BarTopCues' cue ``number`` (1-15) lasts: its pulses and the gaps between them."""
+    _, _, pulse_ms, count, gap_ms = CUE_PRESETS[number - 1]
+    return cue_pattern_total_ms(count, pulse_ms, gap_ms)
+
+
 # The two shapes the launcher offers. "pulses" is the design file's pattern; "click" is the other sketch's
 # 150 Hz, 40 ms, 13 ms decay click, at its 5000 / 32767 = 0.15 of full scale.
 CUE_SHAPES = {
     "pulses": {"cue_frequency_hz": 200.0, "cue_pulse_count": 2, "cue_pulse_ms": 25.0, "cue_gap_ms": 30.0,
-               "cue_amplitude": 0.295, "cue_decay_ms": 0.0},  # ~3.0 V peak to peak (30 Dec)
+               "cue_amplitude": 0.295, "cue_decay_ms": 0.0, "cue_preset": 0},  # ~3.0 V peak to peak (30 Dec)
     "click": {"cue_frequency_hz": 150.0, "cue_pulse_count": 1, "cue_pulse_ms": 40.0, "cue_gap_ms": 0.0,
-              "cue_amplitude": 0.15, "cue_decay_ms": 13.0},
+              "cue_amplitude": 0.15, "cue_decay_ms": 13.0, "cue_preset": 0},
 }
+# BarTopCues' cues as launcher shapes "P1".."P15" (30 Dec). The two above need firmware/esp32_cue.
+CUE_SHAPES.update({f"P{number}": {"cue_preset": number} for number in range(1, len(CUE_PRESETS) + 1)})
 
 
 # Per-trial settings of each condition of the paper's table (Ada, 29 Dec). EVC also moves the reference box by
@@ -230,6 +265,10 @@ class ExperimentConfig:
     cue_gap_ms: float = 30.0  # between two pulses
     cue_amplitude: float = 0.295  # fraction of the amplifier's full scale (~3.0 V peak to peak), at most CUE_AMPLITUDE_MAX
     cue_decay_ms: float = 0.0  # 0: flat bursts; above 0: decaying click (CUE_SHAPES["click"]); needs new firmware
+    # BarTopCues (30 Dec): its cue 1-15 (CUE_PRESETS) and level in V rms, sent as "P <n>" and "V <level>" in place
+    # of the PATTERN line. 0: the PATTERN line above (firmware/esp32_cue; also every session before 30 Dec).
+    cue_preset: int = 0
+    cue_level_vrms: float = CUE_LEVEL_DEFAULT_VRMS
 
     @property
     def is_pilot(self) -> bool:
@@ -363,8 +402,17 @@ class ExperimentConfig:
             self.cue_amplitude,
             self.cue_decay_ms,
         )
+        if isinstance(self.cue_preset, bool) or not isinstance(self.cue_preset, int) or not (
+            0 <= self.cue_preset <= len(CUE_PRESETS)
+        ):
+            raise ValueError(f"cue_preset must be 0 (PATTERN line) or 1-{len(CUE_PRESETS)}, got {self.cue_preset!r}")
+        if not 0 < self.cue_level_vrms <= CUE_LEVEL_MAX_VRMS:
+            raise ValueError(
+                f"cue_level_vrms must be above 0 and at most {CUE_LEVEL_MAX_VRMS:g} V rms (BarTopCues' limit), "
+                f"got {self.cue_level_vrms!r}"
+            )
         pattern_ms = cue_pattern_total_ms(self.cue_pulse_count, self.cue_pulse_ms, self.cue_gap_ms)
-        if pattern_ms >= self.cue_min_interval_ms:
+        if not self.cue_preset and pattern_ms >= self.cue_min_interval_ms:
             raise ValueError(
                 f"the cue pattern lasts {pattern_ms:g} ms (cue_pulse_count x cue_pulse_ms + gaps), so it must be "
                 f"shorter than cue_min_interval_ms ({self.cue_min_interval_ms:g} ms): one pattern has to end "

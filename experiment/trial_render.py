@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import render_logic as rl
 from .calibration import DisplayCalibration
-from .config import ExperimentConfig, cue_pattern_total_ms
+from .config import ExperimentConfig, cue_pattern_total_ms, cue_preset_total_ms
 from .cue_link import CueRecord, message_for
 from .signal_scheduler import SignalScheduler, WriteRecord
 
@@ -41,7 +41,10 @@ def use_cue_link(link: CueLink | None) -> None:
 
 def cue_lockout_ms(cfg: ExperimentConfig) -> float:
     """How long after a box pattern starts before the next may: the pattern, then cue_box_rest_ms (Ada, 29 Dec)."""
-    pattern_ms = cue_pattern_total_ms(cfg.cue_pulse_count, cfg.cue_pulse_ms, cfg.cue_gap_ms)
+    if cfg.cue_preset:  # BarTopCues starts its cue again on a new trigger: the lockout keeps that from happening
+        pattern_ms = cue_preset_total_ms(cfg.cue_preset)
+    else:
+        pattern_ms = cue_pattern_total_ms(cfg.cue_pulse_count, cfg.cue_pulse_ms, cfg.cue_gap_ms)
     return max(pattern_ms + cfg.cue_box_rest_ms, cfg.cue_min_interval_ms)
 
 

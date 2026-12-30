@@ -128,7 +128,7 @@ Once per computer, in the experiment's Python: `pyserial` for the USB cable
 python -m pip install pyserial bleak
 ```
 
-Put the program on the ESP32 first (`firmware/esp32_cue/README.md`), plug it in
+Put the program on the ESP32 first (since 30 Dec `firmware/BarTopCues/README.md`: the lab's 15 cues, picked in the launcher; before, `firmware/esp32_cue/README.md`), plug it in
 with the Type-C data cable, close any serial monitor, then:
 
 ```
@@ -512,6 +512,7 @@ analysis/
 
 firmware/
 └── esp32_cue/           # ESP32-C3 sketch: receives the top-edge cue over USB or Bluetooth, plays it on the Haptuator
+└── BarTopCues/          # the lab's sketch (30 Dec): 15 ready-made cues, picked with P <n>, level V <v rms>; USB only
 
 tests/                   # pytest: level generation, scheduling, psychometric-fit recovery
 ```
@@ -883,7 +884,10 @@ pulse as a text message (`ENTER_LEFT`, `EXIT_LEFT`, `ENTER_RIGHT`,
 ESP32 plays the pattern on the Haptuator through a MAX98357A amplifier
 (`cue_link.py`, `firmware/esp32_cue/`). The PC sets the pulse pattern on the
 ESP32 each time it connects (the `cue_*` pattern settings below); the values are
-still placeholders. The rules:
+still placeholders. Since 30 Dec the ESP32 runs `firmware/BarTopCues`: with
+`cue_preset` 1-15 (the launcher's "4. Titreşim" list) the PC sends `P <n>` and
+`V <cue_level_vrms>` instead of the PATTERN line, and the box lockout follows
+that cue's length. The rules:
 
 - **Detected, not predicted.** The crossing is found on the straight step
   between two samples, and the pulse fires at the sample that shows it. A pulse

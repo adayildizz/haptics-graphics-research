@@ -30,7 +30,7 @@ from pathlib import Path
 import yaml
 
 from . import constant_stimuli, data_logger, resume
-from .config import CUE_SHAPES, ExperimentConfig, config_to_dict, load_experiment_config
+from .config import CUE_PRESETS, CUE_SHAPES, ExperimentConfig, config_to_dict, load_experiment_config
 from .force_session import cal_file_path
 from .start import (
     ADVANCED_OVERRIDES,
@@ -63,6 +63,9 @@ CONDITION_LABELS = {
 # reference side come in a random order (70 trials). (29 Dec's mixed session stays in start for the command line.)
 LAUNCH_CONDITIONS = ("ea", "v", "cue", "conflict")
 CONFLICT_HINT = "Kayma {shift:g} mm {way} (geçici, hoca karar verene kadar). Alıştırma kaymasız EV ile yapılır."
+SHAPE_HINT = (
+    "P1-P15: BarTopCues firmware'i (seviye gelişmiş ayarlarda, cue_level_vrms). Son ikisi eski firmware ister."
+)
 RESUME_LABEL = "Yarım kalan oturumu kaldığı yerden sürdür"
 # The cue's two shapes (config.CUE_SHAPES; Ada, 20 Dec: both tried in the lab). The first is the default.
 CUE_SHAPE_LABELS = {
@@ -76,6 +79,15 @@ BOX_LABELS = {
     "6": "6 mm: üst kenarın 3 mm üstü + 3 mm altı",
 }
 CUE_SHAPE_SHORT = {"pulses": "çift darbe", "click": "sönümlü tık", "custom": "özel (gelişmiş ayarlar)"}
+# BarTopCues' 15 cues (config.CUE_PRESETS; Ada, 30 Dec), listed first; the two above need the old firmware.
+for _number, (_name, _hz, _ms, _count, _gap) in enumerate(CUE_PRESETS, start=1):
+    _pulses = f"{_count} × {_ms:g} ms" if _count > 1 else f"{_ms:g} ms"
+    CUE_SHAPE_SHORT[f"P{_number}"] = f"P{_number} {_name}"
+    CUE_SHAPE_LABELS[f"P{_number}"] = f"P{_number} {_name} ({_hz:g} Hz, {_pulses})"
+CUE_SHAPE_LABELS = {
+    **{key: label for key, label in CUE_SHAPE_LABELS.items() if key.startswith("P")},
+    **{key: f"{label}, eski firmware" for key, label in CUE_SHAPE_LABELS.items() if not key.startswith("P")},
+}
 NOISE_LABELS = {"white": "beyaz", "brown": "kahverengi (brown)"}
 WITH_CUE = ("cue", "hybrid", "v", "conflict", "mixed")  # the conditions with the top-edge cue, where its shape matters
 
@@ -345,9 +357,9 @@ def design_summary(cfg: ExperimentConfig) -> str:
 
 def cue_pattern_text(cfg: ExperimentConfig) -> str:
     """The PATTERN line the session sends to the ESP32, so the operator can match it with the serial monitor."""
-    from .cue_link import CuePattern
+    from .cue_link import cue_setup_for
 
-    return CuePattern.from_config(cfg).line
+    return cue_setup_for(cfg).line
 
 
 def session_result(participant: str, data_dir: Path = data_logger.DATA_DIR) -> str:
@@ -424,7 +436,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
     condition_var = tk.StringVar(value="")
     resume_var = tk.BooleanVar(value=False)
     hand_var = tk.StringVar(value="")
-    shape_var = tk.StringVar(value=next(iter(CUE_SHAPE_LABELS)))  # the design file's pattern by default
+    design_shape = cue_shape_name(load_experiment_config(SESSION_CONFIG))
+    shape_var = tk.StringVar(value=design_shape if design_shape in CUE_SHAPE_LABELS else "P4")  # the design file's
     box_var = tk.StringVar(value=next(iter(BOX_LABELS)))  # the design file's 20 mm by default
     design_volume = design_noise_volume()
     noise_var = tk.DoubleVar(value=design_volume)
@@ -485,14 +498,22 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
             side="left", padx=(0, 24)
         )
 
-    tk.Label(frame, text="4. Titreşim deseni (V, EV ve EV çelişki denemelerinde)", font=base).pack(anchor="w", pady=(12, 0))
+    tk.Label(frame, text="4. Titreşim (V, EV ve EV çelişki denemelerinde)", font=base).pack(anchor="w", pady=(12, 0))
     shape_row = ttk.Frame(frame)
     shape_row.pack(anchor="w", padx=12)
     shape_buttons = []
-    for key, label in CUE_SHAPE_LABELS.items():
-        button = ttk.Radiobutton(shape_row, text=label, value=key, variable=shape_var, style="Big.TRadiobutton")
-        button.pack(anchor="w")
-        shape_buttons.append(button)
+    shape_keys = {label: key for key, label in CUE_SHAPE_LABELS.items()}
+    shape_label_var = tk.StringVar(value=CUE_SHAPE_LABELS[shape_var.get()])
+    shape_box = ttk.Combobox(
+        shape_row, textvariable=shape_label_var, values=list(CUE_SHAPE_LABELS.values()), state="readonly", width=44,
+        font=("TkDefaultFont", 13),
+    )
+    shape_box.pack(anchor="w")
+    shape_box.bind("<<ComboboxSelected>>", lambda _event: shape_var.set(shape_keys[shape_label_var.get()]))
+    shape_buttons.append(shape_box)
+    tk.Label(shape_row, text=SHAPE_HINT, font=("TkDefaultFont", 10), fg="#555555", justify="left", wraplength=520).pack(
+        anchor="w"
+    )
     tk.Label(shape_row, text="Kutucuk yüksekliği (20 mm dışındakiler pilot sayılır):", font=("TkDefaultFont", 11)).pack(
         anchor="w", pady=(6, 0)
     )
@@ -624,7 +645,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - the window
         clear_button.configure(state="normal" if ADVANCED_OVERRIDES.exists() else "disabled")
         uses_box = condition_var.get() in WITH_CUE and not resume_var.get()
         for button in shape_buttons:
-            button.configure(state="normal" if uses_box else "disabled")
+            ready = "readonly" if isinstance(button, ttk.Combobox) else "normal"
+            button.configure(state=ready if uses_box else "disabled")
         try:
             design = session_config(SESSION_CONFIG, "X", "conflict", overrides=read_overrides())
             way = "yukarı" if design.cue_conflict_mm > 0 else "aşağı"

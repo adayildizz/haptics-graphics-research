@@ -97,13 +97,16 @@ def test_the_cue_shape_is_the_design_files_unless_the_click_is_picked():
     from experiment.config import CUE_SHAPES
     from experiment.start import cue_shape_name
 
-    assert cue_shape_name(_cfg("cue")) == "pulses"
+    assert cue_shape_name(_cfg("cue")) == "P4"  # BarTopCues' cue 4 in the design file (30 Dec)
     click = session_config(SESSION_CONFIG, "P03", "cue", "right", None, "click")
     assert {key: getattr(click, key) for key in CUE_SHAPES["click"]} == CUE_SHAPES["click"]
     assert cue_shape_name(click) == "click"
-    assert cue_shape_name(_cfg("cue", cue_amplitude=0.1)) == "custom"
+    assert cue_shape_name(_cfg("cue", cue_preset=0, cue_amplitude=0.1)) == "custom"
     assert "Titreşim: sönümlü tık, PATTERN 150 1 40 0 0.15 13" in lab.design_summary(click)
-    assert "Titreşim: çift darbe, PATTERN 200 2 25 30 0.2" in lab.design_summary(_cfg("cue"))
+    assert "Titreşim: çift darbe, PATTERN 200 2 25 30 0.295" in lab.design_summary(
+        session_config(SESSION_CONFIG, "P03", "cue", "right", None, "pulses")
+    )
+    assert "Titreşim: P4 Sharp click, P 4 / V 0.2" in lab.design_summary(_cfg("cue"))
     assert "Titreşim" not in lab.design_summary(_cfg("ea"))
 
 
@@ -119,7 +122,10 @@ def test_past_sessions_show_which_cue_shape_was_used(tmp_path):
     del old["cue_decay_ms"]  # a snapshot from before the click
     (tmp_path / "P03_20261221_120000_config.json").write_text(json.dumps(old))
     sessions = lab.past_sessions("P03", tmp_path)
-    assert [s.cue_shape for s in sessions] == ["", "click", "pulses"]
+    assert [s.cue_shape for s in sessions] == ["", "click", "P4"]
+    del old["cue_preset"]  # a snapshot from before BarTopCues: the PATTERN line
+    (tmp_path / "P03_20261221_130000_config.json").write_text(json.dumps(old))
+    assert lab.past_sessions("P03", tmp_path)[-1].cue_shape == "pulses"
     assert CUE_SHAPES  # both shapes known
     assert "sönümlü tık" in lab.check_history("P03", "cue", sessions[:2]).detail
 
