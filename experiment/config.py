@@ -195,7 +195,8 @@ class ExperimentConfig:
     # the pattern repeats while the finger is in it; or "line", the earlier pulse on crossing the top edge.
     cue_zone: str = "box"
     cue_box_mm: float = 20.0
-    cue_box_place: str = "inside"  # inside: the bar's top cue_box_mm | above: over the top edge | centered: half each
+    # centered (Ada, 30 Dec): half above the top edge, half below | inside: the bar's top cue_box_mm | above: over it
+    cue_box_place: str = "centered"
     cue_box_play: str = "repeat"  # repeat: again and again while inside | enter: once on getting in
     # After each pattern, this long with nothing new: a pattern always plays to its end and two never touch (Ada, 29 Dec).
     cue_box_rest_ms: float = 50.0

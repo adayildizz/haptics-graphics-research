@@ -122,9 +122,12 @@ def test_the_launcher_offers_20_10_and_6_mm_boxes_the_thin_ones_centred_on_the_t
     from experiment import lab, start
 
     default = start.session_config(start.SESSION_CONFIG, "P01", "mixed", "right", box="20")
-    assert (default.cue_box_mm, default.cue_box_place, default.pilot_session) == (20.0, "inside", False)
+    assert (default.cue_box_mm, default.cue_box_place, default.pilot_session) == (20.0, "centered", False)
     assert lab.check_box(default).state == lab.OK
-    for name, height in (("10", 10.0), ("6", 6.0)):
+    for name, height in (("20", 20.0), ("10", 10.0), ("6", 6.0)):
+        if name == "20":
+            assert cue_for(default, BARS).boxes[0].y_top == LEFT.y_top - 10.0
+            continue
         cfg = start.session_config(start.SESSION_CONFIG, "P01", "mixed", "right", box=name)
         assert (cfg.cue_box_mm, cfg.cue_box_place, cfg.pilot_session) == (height, "centered", True)
         assert start.box_size_name(cfg) == name and lab.check_box(cfg).state == lab.WARN
@@ -132,7 +135,7 @@ def test_the_launcher_offers_20_10_and_6_mm_boxes_the_thin_ones_centred_on_the_t
         assert (box.y_top, box.y_bottom) == (LEFT.y_top - height / 2, LEFT.y_top + height / 2)  # half above, half below
 
 
-@pytest.mark.parametrize("height, place", [(20.0, "inside"), (10.0, "centered"), (6.0, "centered")])
+@pytest.mark.parametrize("height, place", [(20.0, "centered"), (20.0, "inside"), (10.0, "centered"), (6.0, "centered")])
 def test_getting_into_the_box_from_the_side_plays_too(height, place):
     """Ada, 30 Dec: in every box size, a finger coming in sideways (from the gap or the outer side) feels it."""
     cue = rl.TopBoxCue(BARS, height_mm=height, place=place, lockout_s=0.13)

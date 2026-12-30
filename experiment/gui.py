@@ -144,7 +144,7 @@ NOISE_TYPE_CHOICES = list(MASKING_NOISE_TYPES)
 # The top-edge cue box (the professor, 29 Dec): readonly choices, like the ones above.
 CUE_BOX_CHOICES = {
     "cue_zone": ["box", "line"],
-    "cue_box_place": ["inside", "above", "centered"],
+    "cue_box_place": ["centered", "inside", "above"],
     "cue_box_play": ["repeat", "enter"],
 }
 
@@ -263,8 +263,9 @@ FIELD_HELP: dict[str, str] = {
     "cue_zone": "box: çubuğun üstünde, çubuk genişliğinde bir kutucuk; parmak içindeyken desen çalar (hocanın "
     "isteği). line: eski davranış, üst kenar çizgisi her geçildiğinde bir darbe.",
     "cue_box_mm": "Kutucuğun yüksekliği (mm). Genişliği çubuğunki kadar.",
-    "cue_box_place": "inside: çubuğun en üstteki kısmı. above: üst kenarın hemen üstü (çubuğun dışı). centered: "
-    "yarısı üstte, yarısı içte. inside'da elektrovibrasyon da aynı yerde açık.",
+    "cue_box_place": "centered (varsayılan, 30 Aralık): yarısı üst kenarın üstünde, yarısı altında. inside: "
+    "çubuğun en üstteki kısmı. above: üst kenarın hemen üstü (çubuğun dışı). Çubuğun içindeki kısımda "
+    "elektrovibrasyon da açık.",
     "cue_box_play": "repeat: parmak kutucukta kaldıkça desen tekrar tekrar çalar. enter: kutucuğa girince bir kez; "
     "parmak kutucuktan yeniden kurulma mesafesi kadar uzaklaşmadan tekrar çalmaz.",
     "cue_box_rest_ms": "Her desenden sonra bu kadar süre yeni desen başlamaz. Hızlı girip çıkınca da bir desen "

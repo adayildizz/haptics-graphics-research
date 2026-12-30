@@ -75,7 +75,7 @@ CUE_SHAPE_LABELS = {
 }
 # The cue box's sizes to try (Ada, 30 Dec; start.BOX_SIZES). The first is the design file's.
 BOX_LABELS = {
-    "20": "20 mm: çubuğun en üst 20 mm'si",
+    "20": "20 mm: üst kenarın 10 mm üstü + 10 mm altı",
     "10": "10 mm: üst kenarın 5 mm üstü + 5 mm altı",
     "6": "6 mm: üst kenarın 3 mm üstü + 3 mm altı",
 }

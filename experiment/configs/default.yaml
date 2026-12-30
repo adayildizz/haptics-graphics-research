@@ -41,7 +41,7 @@ cue_port: auto                   # usb: the serial port, e.g. COM5, or auto to f
 cue_device_name: EA-CUE          # bluetooth: the ESP32's name
 cue_zone: box                    # box: the pattern repeats while the finger is in a box at the bar's top | line: one pulse per top-edge crossing
 cue_box_mm: 20.0                 # the box's height (the professor, 29 Dec); as wide as the bar
-cue_box_place: inside            # inside: the bar's top 20 mm | above: just over the top edge | centered: half each
+cue_box_place: centered          # Ada, 30 Dec: centred on the top edge, 10 mm above + 10 mm below | inside | above
 cue_box_play: repeat             # repeat: again and again while inside | enter: once on getting in
 cue_box_rest_ms: 50.0            # after each pattern, this long before the next may start (fast in and out)
 cue_rearm_mm: 3.0                # a bar that pulsed waits until the finger is this far from its top edge

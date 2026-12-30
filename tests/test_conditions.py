@@ -93,7 +93,8 @@ def test_v_never_switches_the_electrovibration_on_but_plays_the_box():
 
 
 def test_evc_moves_the_reference_box_up_away_from_where_the_ea_puts_the_top():
-    above_the_bar = polyline([(0, 72, 115), (20, 72, 130), (40, 72, 130)], 41)  # 5 mm above the top, outside the bar
+    # 17 mm above the top (135 mm), outside the bar: the centred 20 mm box reaches 10 mm above the top, the moved one 20.
+    above_the_bar = polyline([(0, 72, 105), (20, 72, 118), (40, 72, 118)], 41)
     sent, writes = _run(pytest.MonkeyPatch(), "EVC", above_the_bar, shift=10.0)
     assert sent and set(sent) == {"ENTER_LEFT"} and not any(w["on"] for w in writes)  # vibration there, no EA
     sent, _ = _run(pytest.MonkeyPatch(), "EV", above_the_bar)

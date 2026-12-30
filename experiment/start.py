@@ -71,11 +71,11 @@ def condition_of(cfg: ExperimentConfig) -> str:
     if not cfg.ea_enabled:
         return "v"
     return "cue" if cfg.cue_enabled else "ea"
-# The cue box's size for trying out (Ada, 30 Dec): the design file's 20 mm inside the bar, or a thinner box
-# centred on the top edge, its height being the total of the part above and the part below. Any other than the
+# The cue box's size for trying out (Ada, 30 Dec): every box is centred on the bar's top edge, its height being the
+# total of the part above and the part below; 20 mm is the design file's. Any other than the
 # design file's makes the session a pilot (data/pilot/). The chosen box is in the config snapshot.
 BOX_SIZES = {
-    "20": {"cue_box_mm": 20.0, "cue_box_place": "inside"},
+    "20": {"cue_box_mm": 20.0, "cue_box_place": "centered"},  # 10 mm above the top edge + 10 mm below (30 Dec)
     "10": {"cue_box_mm": 10.0, "cue_box_place": "centered"},  # 5 mm above the top edge + 5 mm below
     "6": {"cue_box_mm": 6.0, "cue_box_place": "centered"},  # 3 + 3
 }
