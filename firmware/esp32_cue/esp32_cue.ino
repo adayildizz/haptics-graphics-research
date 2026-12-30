@@ -8,9 +8,8 @@
 // one more line, PATTERN (see handlePattern); until one arrives, the ESP32 plays DEFAULT_PATTERN. The pattern values
 // are placeholders until the lab chooses them. The wiring is in README.md.
 //
-// Distance vibration (Ada, 29 Dec; the lab's BarDistance sketch): "D <value>" lines, 20-50 times a second, set the
-// level of a continuous 200 Hz sine by the finger's distance to the nearest bar: silent inside a bar, stronger
-// further away (see handleDistance). A top-edge pulse plays in place of it and it fades back in.
+// The experiment branch's firmware (Ada, 30 Dec): the top-edge cue only. The distance vibration of 29 Dec ("D" and
+// "STOP" lines) is on main; here those lines are ignored like any other unknown line.
 //
 // Written for the ESP32-C3 Super Mini and the ESP32 Arduino core 3.x. On another board, check the pins and
 // LED_ACTIVE_LOW.
@@ -75,9 +74,6 @@ static constexpr uint32_t MAX_PATTERN_MS = 250;  // what the sample buffer holds
 // oscilloscope (at most 3.0 V) at this amplitude, and raise CUE_AMPLITUDE_MAX on the PC with it.
 static constexpr float AMPLITUDE_MAX = 0.2f;
 
-
-// The MAX98357A's GAIN pin floats: 9 dB. With it, full scale is 10^((2.1 + 9) / 20) V rms across the Haptuator.
-static constexpr float AMP_GAIN_DB = 9.0f;
 
 // Each pulse's and gap's length is rounded to whole frames, at most half a frame up each: the margin covers that.
 static constexpr size_t MAX_PATTERN_FRAMES = SAMPLE_RATE_HZ * MAX_PATTERN_MS / 1000 + 2 * MAX_PULSE_COUNT;
@@ -195,108 +191,18 @@ static size_t buildPattern(const Pattern &p) {
   return frame;
 }
 
-// Distance vibration (Ada, 29 Dec; the lab's BarDistance sketch): a continuous 200 Hz sine
-// whose level follows the finger's distance to the nearest bar. The PC sends "D <value>" every 20-50 ms (a bare
-// number is taken too): 0 is silent (inside a bar), DISTANCE_FULL and above is DISTANCE_MAX_VRMS. "STOP", a malformed
-// line, or no line for DISTANCE_TIMEOUT_MS mutes it. Each cycle starts on a zero crossing and moves a quarter of the
-// way to the new level, as in that sketch; a top-edge pulse plays in place of it and it fades back in.
-static constexpr float DISTANCE_HZ = 200.0f;
-static constexpr uint32_t DISTANCE_CYCLE_FRAMES = (uint32_t)(SAMPLE_RATE_HZ / DISTANCE_HZ);  // 240
-static_assert(SAMPLE_RATE_HZ % 200 == 0, "the distance cycle must be a whole number of samples");
-static constexpr float DISTANCE_FULL = 100.0f;      // the PC scales its millimetres to this (guidance_full_distance_mm)
-static constexpr float DISTANCE_MAX_VRMS = 0.20f;   // across the Haptuator at full distance, GAIN pin floating
-static constexpr float DISTANCE_SMOOTHING = 0.25f;  // of the way to the target per cycle (5 ms)
-static constexpr uint32_t DISTANCE_TIMEOUT_MS = 300;
-static float distanceWave[DISTANCE_CYCLE_FRAMES];
-static int16_t distanceChunk[2 * DISTANCE_CYCLE_FRAMES];
-static volatile float distanceTarget = 0.0f;  // 0-1, set by the message handler
-static volatile uint32_t distanceSinceMs = 0;  // when the last valid distance arrived
-static float distanceAmplitude = 0.0f;        // the player task's own: the level of the last cycle written
-
-static void buildDistanceWave() {
-  const float fullScaleVrms = powf(10.0f, (2.1f + AMP_GAIN_DB) / 20.0f);
-  const float peak = DISTANCE_MAX_VRMS * 32768.0f / fullScaleVrms;  // sine: peak = sqrt(2) x rms
-  for (uint32_t i = 0; i < DISTANCE_CYCLE_FRAMES; i++) {
-    distanceWave[i] = peak * sinf(2.0f * (float)PI * i / DISTANCE_CYCLE_FRAMES);
-  }
-}
-
-static float distanceNow() {
-  if (millis() - distanceSinceMs >= DISTANCE_TIMEOUT_MS) {
-    distanceTarget = 0.0f;
-  }
-  return distanceTarget;
-}
-
-// One 5 ms cycle at the level moving towards the target; nothing at all once it is silent.
-static void playDistanceCycle() {
-  const float target = distanceNow();
-  if (target <= 0.0f) {
-    distanceAmplitude = 0.0f;  // at a zero crossing: stopping here makes no click
-    return;
-  }
-  const float next = distanceAmplitude + DISTANCE_SMOOTHING * (target - distanceAmplitude);
-  for (uint32_t i = 0; i < DISTANCE_CYCLE_FRAMES; i++) {
-    const float gain = distanceAmplitude + (next - distanceAmplitude) * i / DISTANCE_CYCLE_FRAMES;
-    const int16_t sample = (int16_t)lroundf(distanceWave[i] * gain);
-    distanceChunk[2 * i] = sample;
-    distanceChunk[2 * i + 1] = sample;
-  }
-  distanceAmplitude = next;
-  if (i2s.write(distanceChunk, sizeof(distanceChunk)) != sizeof(distanceChunk)) {
-    distanceAmplitude = 0.0f;
-    distanceTarget = 0.0f;
-  }
-}
-
-// "D 35.5", "35.5" or "STOP". Returns false for any other line, which is then handled as before.
-static bool handleDistance(const char *text, size_t length) {
-  if (length == 4 && memcmp(text, "STOP", 4) == 0) {
-    distanceTarget = 0.0f;
-    return true;
-  }
-  const bool prefixed = length >= 1 && (text[0] == 'D' || text[0] == 'd') && (length == 1 || text[1] == ' ' || isdigit((unsigned char)text[1]) || text[1] == '.');
-  const bool bare = length >= 1 && (isdigit((unsigned char)text[0]) || text[0] == '.');
-  if (!prefixed && !bare) {
-    return false;
-  }
-  char line[32];
-  if (length >= sizeof(line)) {
-    distanceTarget = 0.0f;  // oversized: mute, as the lab sketch does
-    return true;
-  }
-  memcpy(line, text, length);
-  line[length] = 0;
-  char *s = prefixed ? line + 1 : line;
-  char *end = nullptr;
-  const float value = strtof(s, &end);
-  while (end != nullptr && (*end == ' ' || *end == '\t')) end++;
-  if (end == s || end == nullptr || *end != 0 || !isfinite(value) || value < 0.0f) {
-    distanceTarget = 0.0f;  // malformed: mute
-    return true;
-  }
-  distanceTarget = fminf(value / DISTANCE_FULL, 1.0f);
-  distanceSinceMs = millis();
-  return true;
-}
-
 // Plays the active pattern once per queued message, and switches patterns between two plays. Its own task, so that
 // the BLE callback never waits for the amplifier. i2s.write returns once it has copied the samples out to the I2S
 // buffers, so samples[] can be rebuilt right after it, even while the last pattern is still sounding.
 static void playerTask(void *) {
   PlayerItem item;
   for (;;) {
-    // While the distance vibration sounds, look at the queue between two of its 5 ms cycles; otherwise wait for a
-    // message, but wake every 5 ms to see whether a distance has arrived.
-    const bool sounding = distanceAmplitude > 0.0f || distanceNow() > 0.0f;
-    if (xQueueReceive(pulses, &item, sounding ? 0 : pdMS_TO_TICKS(5)) != pdTRUE) {
-      playDistanceCycle();
+    if (xQueueReceive(pulses, &item, portMAX_DELAY) != pdTRUE) {
       continue;
     }
     if (item.message == NEW_PATTERN) {
       patternFrames = buildPattern(item.pattern);
     } else if (patternFrames > 0) {
-      distanceAmplitude = 0.0f;  // the pulse plays instead; the distance vibration fades back in after it
       i2s.write(samples, 2 * sizeof(int16_t) * patternFrames);
     }
   }
@@ -389,9 +295,6 @@ static void handleMessage(const char *text, size_t length, uint32_t receivedUs, 
     handlePattern(text, length);
     return;
   }
-  if (handleDistance(text, length)) {
-    return;  // 20-50 times a second: no mark, LED or serial line
-  }
   const int index = messageIndex(text, length);
   if (index < 0) {
     Serial.printf("ignored (%s): \"%.*s\"\n", source, (int)(length < 40 ? length : 40), text);
@@ -464,7 +367,6 @@ void setup() {
 #endif
 
   patternFrames = buildPattern(DEFAULT_PATTERN);
-  buildDistanceWave();
   i2s.setPins(I2S_BCLK_PIN, I2S_LRC_PIN, I2S_DIN_PIN);
   if (!i2s.begin(I2S_MODE_STD, SAMPLE_RATE_HZ, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) {
     Serial.println("I2S did not start: the Haptuator will stay still");
@@ -487,9 +389,8 @@ void setup() {
   BLEDevice::startAdvertising();
   const Pattern &p = DEFAULT_PATTERN;
   Serial.printf("%s ready on USB and Bluetooth; pattern %g %d %g %g %g (%g ms), until the PC sends PATTERN; "
-                "distance vibration %g Hz, %g Vrms at %g and above\n",
-                DEVICE_NAME, p.frequencyHz, p.pulseCount, p.pulseMs, p.gapMs, p.amplitude, patternMs(p), DISTANCE_HZ,
-                DISTANCE_MAX_VRMS, DISTANCE_FULL);
+                "top-edge cue only (experiment branch)\n",
+                DEVICE_NAME, p.frequencyHz, p.pulseCount, p.pulseMs, p.gapMs, p.amplitude, patternMs(p));
 }
 
 void loop() {

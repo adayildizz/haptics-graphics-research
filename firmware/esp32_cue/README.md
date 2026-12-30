@@ -41,8 +41,6 @@ message per write, where the newline may be left out.
 | `EXIT_RIGHT` | the right bar, going up out of the bar | plays the pulse |
 | no message | the finger stays on one side of the top edge, or leaves a bar through its side | nothing |
 | `PATTERN …` | sent by the PC right after it connects, before any other message | sets the pattern and answers |
-| `D <value>` | distance vibration: every 30 ms while the finger is on the glass | sets the 200 Hz vibration's level (0 silent, 100 full); no answer, no LED |
-| `STOP` | distance vibration: the finger lifted, or the trial ended | mutes it at once (300 ms without a `D` line does too) |
 
 The PC sends at most one message per crossing. `TopEdgeCue` decides when: a bar is not re-armed until the finger
 is 3 mm away from its top edge, two messages are at least 100 ms apart, and a jump longer than 20 mm is taken as a
@@ -241,15 +239,9 @@ Disconnect the phone afterwards: the ESP32 takes one Bluetooth connection at a t
 
 ## Distance vibration
 
-The lab's BarDistance sketch (Ada, 29 Dec), built into this firmware so that one board does both. With the
-launcher's "Uzaklık titreşimi" box ticked, the PC sends `D <value>` at most every 30 ms (`distance_send_ms`) while
-the finger is on the glass: the finger's distance to the nearest bar's rectangle, scaled so that
-`distance_full_mm` (100 mm) is 100. The ESP32 plays a continuous 200 Hz sine at that fraction of 0.20 V rms:
-nothing inside a bar, full from 100 mm on. Entering or leaving a bar is sent at once, without waiting for the
-30 ms. Each 5 ms cycle starts on a zero crossing and moves a quarter of the way to the new level, as in that
-sketch, so the level changes without clicks; 0 mutes at once. `STOP` (a lift, the end of a trial), a malformed
-line, or 300 ms without a `D` line mutes it too. A bare number (`35.5`) is taken like `D 35.5`, as that sketch
-does. A top-edge pulse plays in place of the vibration and the vibration fades back in after it.
+Not on this branch (Ada, 30 Dec). The lab's BarDistance sketch (29 Dec: a continuous 200 Hz vibration that grows
+with the finger's distance to the nearest bar, set by `D <value>` lines) is on `main`, firmware included. This
+firmware plays the top-edge cue only, and answers `D` and `STOP` lines with `ignored`.
 
 The short guidance pulls of 21 Dec (`GUIDE_LEFT`, `GUIDE_RIGHT`, `GUIDE_STOP`, `GUIDE_PRESET`) are gone: this
 firmware answers them with `ignored`.
