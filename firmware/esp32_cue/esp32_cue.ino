@@ -54,7 +54,7 @@ struct Pattern {
   float decayMs;    // 0: flat bursts; above 0: decaying click with this time constant
 };
 // Placeholders. Nothing is decided yet.
-static const Pattern DEFAULT_PATTERN = {200.0f, 2, 25.0f, 30.0f, 0.2f, 0.0f};
+static const Pattern DEFAULT_PATTERN = {200.0f, 2, 25.0f, 30.0f, 0.295f, 0.0f};
 static constexpr uint32_t RAMP_MS = 5;  // fixed
 static constexpr float CLICK_ATTACK_MS = 2.0f;  // decaying click: fixed, as in the other sketch
 static constexpr float CLICK_FADE_MS = 5.0f;
@@ -70,9 +70,11 @@ static constexpr float MAX_GAP_MS = 100.0f;
 static constexpr float MIN_DECAY_MS = 1.0f;  // decayMs is 0 (bursts) or in MIN_DECAY_MS-MAX_DECAY_MS
 static constexpr float MAX_DECAY_MS = 100.0f;
 static constexpr uint32_t MAX_PATTERN_MS = 250;  // what the sample buffer holds
-// Fraction of the amplifier's full scale. Raise it only after measuring the voltage across the Haptuator with the
-// oscilloscope (at most 3.0 V) at this amplitude, and raise CUE_AMPLITUDE_MAX on the PC with it.
-static constexpr float AMPLITUDE_MAX = 0.2f;
+// Fraction of the amplifier's full scale. GAIN pin floating (9 dB): full scale is 10^((2.1 + 9) / 20) = 3.59 V rms,
+// 5.08 V peak. 0.295 is about 3.0 V peak to peak (Ada, 30 Dec; 0.2 was about 2 V); the limit 0.3 is 3.05 V. Change it
+// only with CUE_AMPLITUDE_MAX on the PC, and check the voltage across the Haptuator with the oscilloscope (at most
+// 3.0 V). Older firmware refuses amplitudes above 0.2, so a PC asking for 0.295 needs this firmware.
+static constexpr float AMPLITUDE_MAX = 0.3f;
 
 
 // Each pulse's and gap's length is rounded to whole frames, at most half a frame up each: the margin covers that.

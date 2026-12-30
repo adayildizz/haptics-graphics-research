@@ -182,7 +182,7 @@ def test_the_cue_pattern_defaults_are_the_firmwares_built_in_pattern():
         cfg.cue_amplitude,
         cfg.cue_decay_ms,
     )
-    assert defaults == (200.0, 2, 25.0, 30.0, 0.2, 0.0)  # the constants the firmware had before the PATTERN line
+    assert defaults == (200.0, 2, 25.0, 30.0, 0.295, 0.0)  # the constants the firmware had before the PATTERN line
     sketch = Path(FIRMWARE).read_text()
     built_in = re.search(r"DEFAULT_PATTERN = \{([^}]*)\}", sketch).group(1)
     assert tuple(float(value.strip().rstrip("f")) for value in built_in.split(",")) == defaults
@@ -206,7 +206,7 @@ def test_the_cue_pattern_limits_match_the_firmware():
     assert config.CUE_GAP_MS_RANGE == (0.0, constant("MAX_GAP_MS"))
     assert config.CUE_PATTERN_MAX_MS == constant("MAX_PATTERN_MS")
     assert config.CUE_DECAY_MS_RANGE == (constant("MIN_DECAY_MS"), constant("MAX_DECAY_MS"))
-    assert config.CUE_AMPLITUDE_MAX == constant("AMPLITUDE_MAX") == 0.2
+    assert config.CUE_AMPLITUDE_MAX == constant("AMPLITUDE_MAX") == 0.3
 
 
 def test_the_default_yaml_lists_the_cue_pattern():
@@ -215,7 +215,7 @@ def test_the_default_yaml_lists_the_cue_pattern():
     with open(DEFAULT_CONFIG) as handle:
         raw = yaml.safe_load(handle)
     keys = ("cue_frequency_hz", "cue_pulse_count", "cue_pulse_ms", "cue_gap_ms", "cue_amplitude")
-    assert tuple(raw[key] for key in keys) == (200.0, 2, 25.0, 30.0, 0.2)
+    assert tuple(raw[key] for key in keys) == (200.0, 2, 25.0, 30.0, 0.295)
 
 
 @pytest.mark.parametrize(
@@ -233,7 +233,7 @@ def test_the_default_yaml_lists_the_cue_pattern():
         ({"cue_gap_ms": -0.1}, "cue_gap_ms"),
         ({"cue_gap_ms": 100.1}, "cue_gap_ms"),
         ({"cue_amplitude": 0.0}, "cue_amplitude"),
-        ({"cue_amplitude": 0.21}, "cue_amplitude"),
+        ({"cue_amplitude": 0.31}, "cue_amplitude"),
         # Longer than the firmware's buffer, even with a long enough interval.
         ({"cue_pulse_count": 4, "cue_pulse_ms": 100.0, "cue_gap_ms": 100.0, "cue_min_interval_ms": 1000.0}, "250"),
     ],

@@ -68,7 +68,7 @@ PATTERN 150 1 40 0 0.15 13
 | `pulse_count` | 1–4 | a whole number |
 | `pulse_ms` | 10–100 ms | each pulse; at least the two 5 ms ramps |
 | `gap_ms` | 0–100 ms | between two pulses; not used when `pulse_count` is 1 |
-| `amplitude` | above 0, at most 0.2 | fraction of the amplifier's full scale (`AMPLITUDE_MAX`) |
+| `amplitude` | above 0, at most 0.3 | fraction of the amplifier's full scale (`AMPLITUDE_MAX`); 0.295 ≈ 3.0 V peak to peak |
 | `decay_ms` | left out or 0, or 1–100 ms | 0: flat bursts with the 5 ms ramps. Above 0: a **decaying click** instead: each pulse rises linearly in 2 ms, falls as `exp(-t / decay_ms)` and fades linearly to zero in its last 5 ms |
 
 The decaying click is the shape of the lab's other ESP32 sketch (150 Hz, one 40 ms click, 2 ms attack, 13 ms decay,
@@ -106,12 +106,16 @@ decided yet.** The PC's defaults (`cue_*` in `experiment/configs/default.yaml`) 
 | `pulse_count` | 2 | |
 | `pulse_ms` | 25 ms | |
 | `gap_ms` | 30 ms | |
-| `amplitude` | 0.2 | |
+| `amplitude` | 0.295 | about 3.0 V peak to peak across the Haptuator (30 Dec; 0.2 was about 2 V) |
 
 The built-in pattern lasts 80 ms.
 
-**Amplitude limit.** `AMPLITUDE_MAX` is 0.2 for now. Raise it only after measuring the voltage across the Haptuator
-with the oscilloscope (at most **3.0 V**), and raise `CUE_AMPLITUDE_MAX` in `experiment/config.py` with it.
+**Amplitude limit.** `AMPLITUDE_MAX` is 0.3 (Ada, 30 Dec: the double pulse goes from about 2 V to about 3 V peak to
+peak, amplitude 0.2 to 0.295). With the amplifier's GAIN pin floating (9 dB), full scale is 10^((2.1 + 9) / 20) =
+3.59 V rms, 5.08 V peak, so 0.295 is 1.50 V peak, 3.0 V peak to peak, and 0.3 is 3.05 V. These are computed from the
+datasheet: **measure across the Haptuator with the oscilloscope before a participant wears it** (at most **3.0 V**).
+`CUE_AMPLITUDE_MAX` in `experiment/config.py` changes with it. **This firmware must be on the board:** older
+firmware refuses an amplitude above 0.2 (`PATTERN ERROR`) and keeps playing its own pattern.
 
 ## Haptuator and amplifier
 
@@ -136,7 +140,7 @@ BCLK 5, LRC 6, DIN 7 and the mark on GPIO 4), so the same board runs both withou
 The pulse pattern is set by the PC (*Pulse pattern* above).
 
 **Before putting the Haptuator on a finger:** play a pulse and measure the voltage across the Haptuator with the
-oscilloscope. It must stay under 3.0 V; `AMPLITUDE_MAX` (0.2) is raised only after that check.
+oscilloscope. It must stay under 3.0 V (expected: about 3.0 V peak to peak at 0.295, *Amplitude limit* above).
 
 ## Setup and upload on the lab PC (Windows, PowerShell)
 

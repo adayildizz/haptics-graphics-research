@@ -114,7 +114,7 @@ class CuePattern:
 
 
 # The pattern currently in the firmware, and a single longer, lower pulse: the try-out's two candidates by default.
-TRY_CANDIDATES = (CuePattern(200.0, 2, 25.0, 30.0, 0.2), CuePattern(150.0, 1, 40.0, 0.0, 0.2))
+TRY_CANDIDATES = (CuePattern(200.0, 2, 25.0, 30.0, 0.295), CuePattern(150.0, 1, 40.0, 0.0, 0.2))
 # The launcher's two shapes (config.CUE_SHAPES), for "python -m experiment.cue_link try --pattern ...":
 # pulses 200,2,25,30,0.2 and click 150,1,40,0,0.15,13.
 

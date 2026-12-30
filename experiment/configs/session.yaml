@@ -59,7 +59,7 @@ cue_frequency_hz: 200.0          # pulse pattern, sent to the ESP32 at connect; 
 cue_pulse_count: 2               # (python -m experiment.cue_link try); 1-4 pulses
 cue_pulse_ms: 25.0               # each pulse, 10-100 ms
 cue_gap_ms: 30.0                 # between two pulses, 0-100 ms
-cue_amplitude: 0.20              # at most 0.2 until the oscilloscope check across the Haptuator
+cue_amplitude: 0.295             # ~3.0 V peak to peak across the Haptuator (Ada, 30 Dec; was 0.2, ~2 V); at most 0.3; check with the oscilloscope
 cue_decay_ms: 0.0               # 0: flat bursts. The launcher can switch to the decaying click (150 Hz, 40 ms, 13 ms)
 
 carrier_freq_hz: 125.0

@@ -288,9 +288,9 @@ FIELD_HELP: dict[str, str] = {
     "(tıklamasın diye); ikisi de sığmalı.",
     "cue_gap_ms": "İki darbe arasındaki sessizlik: 0-100 ms. Desenin tamamı (darbe sayısı x darbe süresi + "
     "(darbe sayısı - 1) x boşluk) 'İki darbe arası en az (ms)' değerinden kısa olmalı ve 250 ms'yi geçemez.",
-    "cue_amplitude": "Amplifikatörün tam ölçeğinin oranı: 0'dan büyük, en çok 0.2. Haptuatörün üstündeki gerilim "
-    "osiloskopla ölçülüp 3.0 V'un altında kaldığı görülene kadar 0.2 sınırı kalkmaz (firmware'de de aynı sınır "
-    "var).",
+    "cue_amplitude": "Amplifikatörün tam ölçeğinin oranı: 0'dan büyük, en çok 0.3 (firmware'de de aynı sınır). "
+    "0.295 haptuatörün üstünde yaklaşık 3.0 V tepeden tepeye (30 Aralık; 0.2 yaklaşık 2 V idi). Hesaplanmış değer: "
+    "katılımcıdan önce osiloskopla ölçün. 0.2'nin üstü yeni firmware ister.",
     "cue_decay_ms": "0 ise darbeler düzdür (5 ms yumuşak başlar ve biter). 0'dan büyükse (1-100 ms) her darbe "
     "sönümlü bir tık olur: 2 ms'de yükselir, bu zaman sabitiyle üstel olarak azalır, son 5 ms'de sıfıra iner "
     "(laboratuvardaki diğer ESP32 kodunun tıkı: 150 Hz, 40 ms, 13 ms, 0.15). Başlatıcıdaki 'Titreşim deseni' "

@@ -58,9 +58,12 @@ CUE_RAMP_MS = 5.0  # fixed in the firmware: each pulse starts and ends with a sm
 CUE_PULSE_MS_RANGE = (2 * CUE_RAMP_MS, 100.0)  # both ramps must fit in a pulse
 CUE_GAP_MS_RANGE = (0.0, 100.0)  # not used when there is one pulse
 CUE_PATTERN_MAX_MS = 250.0  # what the firmware's sample buffer holds
-# Fraction of the amplifier's full scale. Raise it (here and AMPLITUDE_MAX in the firmware) only after measuring the
-# voltage across the Haptuator with the oscilloscope and keeping it under 3.0 V.
-CUE_AMPLITUDE_MAX = 0.2
+# Fraction of the amplifier's full scale. With the MAX98357A's GAIN pin floating (9 dB), full scale is
+# 10^((2.1 + 9) / 20) = 3.59 V rms, 5.08 V peak, across the Haptuator: 0.2 gives about 2.0 V peak to peak, 0.295 about
+# 3.0 V (Ada, 30 Dec: up from 2 V to 3 V). The limit is 0.3 (3.05 V peak to peak), here and AMPLITUDE_MAX in the
+# firmware together. These are computed: check the voltage across the Haptuator with the oscilloscope before a
+# participant wears it (the Haptuator's limit is 3.0 V).
+CUE_AMPLITUDE_MAX = 0.3
 # Decaying click (Ada, 20 Dec: the lab's other ESP32 sketch, as a second mode): cue_decay_ms above 0 shapes each pulse
 # as a 2 ms rise, exp(-t / cue_decay_ms) and a 5 ms fade at the end (fixed in the firmware). 0 keeps flat bursts.
 CUE_DECAY_MS_RANGE = (1.0, 100.0)
@@ -68,7 +71,7 @@ CUE_DECAY_MS_RANGE = (1.0, 100.0)
 # 150 Hz, 40 ms, 13 ms decay click, at its 5000 / 32767 = 0.15 of full scale.
 CUE_SHAPES = {
     "pulses": {"cue_frequency_hz": 200.0, "cue_pulse_count": 2, "cue_pulse_ms": 25.0, "cue_gap_ms": 30.0,
-               "cue_amplitude": 0.2, "cue_decay_ms": 0.0},
+               "cue_amplitude": 0.295, "cue_decay_ms": 0.0},  # ~3.0 V peak to peak (30 Dec)
     "click": {"cue_frequency_hz": 150.0, "cue_pulse_count": 1, "cue_pulse_ms": 40.0, "cue_gap_ms": 0.0,
               "cue_amplitude": 0.15, "cue_decay_ms": 13.0},
 }
@@ -225,7 +228,7 @@ class ExperimentConfig:
     cue_pulse_count: int = 2
     cue_pulse_ms: float = 25.0
     cue_gap_ms: float = 30.0  # between two pulses
-    cue_amplitude: float = 0.20  # fraction of the amplifier's full scale, at most CUE_AMPLITUDE_MAX
+    cue_amplitude: float = 0.295  # fraction of the amplifier's full scale (~3.0 V peak to peak), at most CUE_AMPLITUDE_MAX
     cue_decay_ms: float = 0.0  # 0: flat bursts; above 0: decaying click (CUE_SHAPES["click"]); needs new firmware
 
     @property

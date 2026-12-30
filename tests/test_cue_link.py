@@ -50,8 +50,8 @@ CONFIG_PATH = REPO_ROOT / "experiment" / "configs" / "default.yaml"
 CALIBRATION = make_configured_ir_frame_calibration((1920, 1080))
 # Left bar (reference, 10 mm): x 67-77 mm, top edge at y = 135 mm. Right bar (12 mm): x 117-127 mm, top at 133 mm.
 SPEC = TrialSpec(level_pct=0.2, comparison_height_mm=12.0, reference_height_mm=10.0, reference_side="left")
-DEFAULT_PATTERN = CuePattern(200.0, 2, 25.0, 30.0, 0.2)
-DEFAULT_LINE = b"PATTERN 200 2 25 30 0.2\n"
+DEFAULT_PATTERN = CuePattern(200.0, 2, 25.0, 30.0, 0.295)  # ~3.0 V peak to peak (30 Dec)
+DEFAULT_LINE = b"PATTERN 200 2 25 30 0.295\n"
 
 
 def firmware_reply(data: bytes) -> str:
@@ -453,13 +453,13 @@ def test_main_opens_the_cue_link_names_it_on_the_start_screen_and_closes_it(monk
     assert asked == [("usb", "auto", "EA-CUE")]  # the default settings: the USB cable, port found automatically
     out = capsys.readouterr().out
     assert "connected over USB (auto)" in out
-    assert "Pattern 2 x 25 ms, 30 ms apart, at 200 Hz, amplitude 0.2 (80 ms in all): confirmed by the ESP32" in out
-    assert shown[0].endswith("\nCue: connected, pattern 2 x 25 ms at 200 Hz, 0.2 - confirmed.")
+    assert "Pattern 2 x 25 ms, 30 ms apart, at 200 Hz, amplitude 0.295 (80 ms in all): confirmed by the ESP32" in out
+    assert shown[0].endswith("\nCue: connected, pattern 2 x 25 ms at 200 Hz, 0.295 - confirmed.")
     # no signal generator here: the start screen and the console say the session has no EA control
     assert "EA: signal generator NOT CONNECTED" in shown[0] and "NO electroadhesion control" in out
     (snapshot_path,) = tmp_path.rglob("T1_*_config.json")
     assert json.loads(snapshot_path.read_text())["signal_generator_connected"] is False
-    assert transport.written == [b"PATTERN 200 2 25 30 0.2\n"]  # the default settings' pattern, sent at connect
+    assert transport.written == [b"PATTERN 200 2 25 30 0.295\n"]  # the default settings' pattern, sent at connect
     assert transport.connects == 1 and transport.disconnected
     assert not any(t.name == "cue-link" and t.is_alive() for t in threading.enumerate())
     assert trial_render.CUE_LINK is None
@@ -472,10 +472,10 @@ def test_main_opens_the_cue_link_names_it_on_the_start_screen_and_closes_it(monk
         25.0,
         30.0,
     ]
-    assert snapshot["cue_amplitude"] == 0.2
+    assert snapshot["cue_amplitude"] == 0.295
     (logged,) = snapshot["cue_pattern_log"]
-    assert (logged["line"], logged["state"]) == ("PATTERN 200 2 25 30 0.2", "confirmed")
-    assert logged["detail"] == "PATTERN OK 200 2 25 30 0.2 (80 ms)"
+    assert (logged["line"], logged["state"]) == ("PATTERN 200 2 25 30 0.295", "confirmed")
+    assert logged["detail"] == "PATTERN OK 200 2 25 30 0.295 (80 ms)"
     (trace_path,) = tmp_path.rglob("T1_*_trace.sqlite3")
     with sqlite3.connect(trace_path) as db:
         (value,) = db.execute("SELECT value FROM trace_metadata WHERE key = 'cue_pattern_log'").fetchone()
@@ -503,8 +503,8 @@ def test_main_says_when_the_esp32_does_not_confirm_the_pattern(monkeypatch, tmp_
 
     out = capsys.readouterr().out
     assert "NOT confirmed: no reply (old firmware?); the ESP32 then plays its built-in pattern" in out
-    assert "WARNING: the Haptuator cue pattern is not confirmed (PATTERN 200 2 25 30 0.2)" in out
-    assert shown[0].endswith("Cue: connected, pattern 2 x 25 ms at 200 Hz, 0.2 - NOT confirmed (old firmware?).")
+    assert "WARNING: the Haptuator cue pattern is not confirmed (PATTERN 200 2 25 30 0.295)" in out
+    assert shown[0].endswith("Cue: connected, pattern 2 x 25 ms at 200 Hz, 0.295 - NOT confirmed (old firmware?).")
     (snapshot_path,) = tmp_path.rglob("T2_*_config.json")
     assert [entry["state"] for entry in json.loads(snapshot_path.read_text())["cue_pattern_log"]] == ["no reply"]
 
@@ -513,11 +513,11 @@ def test_main_says_when_the_esp32_does_not_confirm_the_pattern(monkeypatch, tmp_
 
 
 def test_the_pattern_line_carries_the_five_values_in_order():
-    assert DEFAULT_PATTERN.line == "PATTERN 200 2 25 30 0.2"
+    assert DEFAULT_PATTERN.line == "PATTERN 200 2 25 30 0.295"
     assert CuePattern(150.5, 1, 40.0, 0.0, 0.125).line == "PATTERN 150.5 1 40 0 0.125"
     assert DEFAULT_PATTERN.total_ms == 80.0 and CuePattern(150.0, 1, 40.0, 0.0, 0.2).total_ms == 40.0
-    assert DEFAULT_PATTERN.short() == "2 x 25 ms at 200 Hz, 0.2"
-    assert DEFAULT_PATTERN.long() == "2 x 25 ms, 30 ms apart, at 200 Hz, amplitude 0.2 (80 ms in all)"
+    assert DEFAULT_PATTERN.short() == "2 x 25 ms at 200 Hz, 0.295"
+    assert DEFAULT_PATTERN.long() == "2 x 25 ms, 30 ms apart, at 200 Hz, amplitude 0.295 (80 ms in all)"
     assert CuePattern(150.0, 1, 40.0, 0.0, 0.2).long() == "1 x 40 ms at 150 Hz, amplitude 0.2 (40 ms in all)"
     assert CuePattern.from_config(config()) == DEFAULT_PATTERN  # the default settings: the firmware's built-in one
     with pytest.raises(ValueError, match="cue_frequency_hz"):  # the same limits as the config, from one place
@@ -528,7 +528,7 @@ def test_a_pattern_goes_out_first_on_every_connection(make_link):
     transport = FakeTransport(fail_writes=1)
     link = make_link(transport, pattern=DEFAULT_PATTERN)
     assert link.wait_connected(2.0)
-    assert link.pattern_status == PatternStatus(PATTERN_CONFIRMED, "PATTERN OK 200 2 25 30 0.2 (80 ms)")
+    assert link.pattern_status == PatternStatus(PATTERN_CONFIRMED, "PATTERN OK 200 2 25 30 0.295 (80 ms)")
     assert transport.written == [DEFAULT_LINE]
     link.send("ENTER_LEFT", time.perf_counter())  # this write fails, and the link connects again
     assert link.flush(2.0)
@@ -537,7 +537,7 @@ def test_a_pattern_goes_out_first_on_every_connection(make_link):
     assert link.flush(2.0)
     assert transport.written == [DEFAULT_LINE, DEFAULT_LINE, b"EXIT_LEFT\n"]
     log = link.pattern_log()
-    assert [(entry["line"], entry["state"]) for entry in log] == [("PATTERN 200 2 25 30 0.2", "confirmed")] * 2
+    assert [(entry["line"], entry["state"]) for entry in log] == [("PATTERN 200 2 25 30 0.295", "confirmed")] * 2
     assert log[0]["at_s"] <= log[1]["at_s"]
 
 
@@ -568,7 +568,7 @@ def test_a_pattern_the_esp32_does_not_confirm_does_not_stop_the_cue(make_link):
 @pytest.mark.parametrize(
     ("reply", "state", "detail"),
     [
-        ("PATTERN OK 200 2 25 30 0.2 (80 ms)", PATTERN_CONFIRMED, "PATTERN OK 200 2 25 30 0.2 (80 ms)"),
+        ("PATTERN OK 200 2 25 30 0.295 (80 ms)", PATTERN_CONFIRMED, "PATTERN OK 200 2 25 30 0.295 (80 ms)"),
         (
             "PATTERN OK 150 1 40 0 0.2 (40 ms)",
             PATTERN_ERROR,
@@ -579,7 +579,7 @@ def test_a_pattern_the_esp32_does_not_confirm_does_not_stop_the_cue(make_link):
             PATTERN_ERROR,
             "amplitude must be above 0 and at most 0.1",
         ),
-        ('ignored (usb): "PATTERN 200 2 25 30 0.2"', PATTERN_IGNORED, 'ignored (usb): "PATTERN 200 2 25 30 0.2"'),
+        ('ignored (usb): "PATTERN 200 2 25 30 0.295"', PATTERN_IGNORED, 'ignored (usb): "PATTERN 200 2 25 30 0.295"'),
         (None, PATTERN_NO_REPLY, "no answer in time"),
         ("PATTERN OK two 2 25 30 0.2 (80 ms)", PATTERN_ERROR, "unexpected answer: PATTERN OK two 2 25 30 0.2 (80 ms)"),
     ],
@@ -600,7 +600,7 @@ def test_the_start_screen_says_plainly_whether_the_pattern_is_confirmed():
 def test_over_usb_the_answer_is_read_past_log_lines_and_older_lines_are_dropped(monkeypatch, make_link):
     opened = fake_pyserial(monkeypatch, [port("COM7", 0x303A)])
     monkeypatch.setattr(FakeSerial, "stale", b"PATTERN OK 150 1 40 0 0.2 (40 ms)\r\n")  # from an earlier try-out
-    answer = b"connected\r\nPATTERN OK 200 2 25 30 0.2 (80 ms)\r\n"
+    answer = b"connected\r\nPATTERN OK 200 2 25 30 0.295 (80 ms)\r\n"
     monkeypatch.setattr(FakeSerial, "answers", {DEFAULT_LINE: answer})
     link = make_link(SerialTransport("auto"), pattern=DEFAULT_PATTERN)
     assert link.wait_connected(2.0)
@@ -614,7 +614,7 @@ def test_over_usb_the_answer_is_read_past_log_lines_and_older_lines_are_dropped(
 
 def test_over_usb_old_firmware_shows_as_ignored_or_as_no_reply(monkeypatch, make_link):
     fake_pyserial(monkeypatch, [port("COM7", 0x303A)])
-    monkeypatch.setattr(FakeSerial, "answers", {DEFAULT_LINE: b'ignored (usb): "PATTERN 200 2 25 30 0.2"\r\n'})
+    monkeypatch.setattr(FakeSerial, "answers", {DEFAULT_LINE: b'ignored (usb): "PATTERN 200 2 25 30 0.295"\r\n'})
     link = make_link(SerialTransport("auto"), pattern=DEFAULT_PATTERN)
     assert link.wait_connected(2.0)
     assert link.pattern_status.state == PATTERN_IGNORED
@@ -643,10 +643,10 @@ def test_over_bluetooth_the_pattern_is_written_with_response_and_not_confirmed()
 
 def test_try_out_arguments_and_the_two_default_candidates():
     args = parse_try_args([])
-    assert args.pattern == [CuePattern(200.0, 2, 25.0, 30.0, 0.2), CuePattern(150.0, 1, 40.0, 0.0, 0.2)]
+    assert args.pattern == [CuePattern(200.0, 2, 25.0, 30.0, 0.295), CuePattern(150.0, 1, 40.0, 0.0, 0.2)]
     assert list(TRY_CANDIDATES) == args.pattern
     assert (args.connection, args.port, args.repeat, args.pause) == ("usb", "auto", 3, 1.5)
-    patterns = ["--pattern", "200,2,25,30,0.2", "--pattern", "150, 1, 40, 0, 0.2"]
+    patterns = ["--pattern", "200,2,25,30,0.295", "--pattern", "150, 1, 40, 0, 0.2"]
     args = parse_try_args(["--port", "COM5", *patterns, "--repeat", "2", "--pause", "0.5"])
     assert args.pattern == [DEFAULT_PATTERN, CuePattern(150.0, 1, 40.0, 0.0, 0.2)]
     assert (args.port, args.repeat, args.pause) == ("COM5", 2, 0.5)
@@ -657,7 +657,7 @@ def test_try_out_arguments_and_the_two_default_candidates():
     ("argv", "message"),
     [
         (["--pattern", "50,2,25,30,0.2"], "cue_frequency_hz"),
-        (["--pattern", "200,2,25,30,0.3"], "cue_amplitude"),
+        (["--pattern", "200,2,25,30,0.31"], "cue_amplitude"),
         (["--pattern", "200,2,25"], "expected five or six values"),
         (["--pattern", "200,2.5,25,30,0.2"], "whole number"),
         (["--repeat", "0"], "--repeat"),
@@ -677,7 +677,7 @@ def test_try_out_sends_each_pattern_and_then_plays_it(capsys):
     assert transport.written == [DEFAULT_LINE, play, play, b"PATTERN 150 1 40 0 0.2\n", play, play]
     assert transport.disconnected
     out = capsys.readouterr().out
-    assert "Pattern 1 of 2: 2 x 25 ms, 30 ms apart, at 200 Hz, amplitude 0.2 (80 ms in all). confirmed" in out
+    assert "Pattern 1 of 2: 2 x 25 ms, 30 ms apart, at 200 Hz, amplitude 0.295 (80 ms in all). confirmed" in out
     assert "Pattern 2 of 2: 1 x 40 ms at 150 Hz, amplitude 0.2 (40 ms in all). confirmed" in out
 
 
@@ -721,7 +721,7 @@ CLICK = CuePattern(150.0, 1, 40.0, 0.0, 0.15, 13.0)  # config.CUE_SHAPES["click"
 
 def test_the_decaying_click_adds_its_decay_as_a_sixth_value():
     assert CLICK.line == "PATTERN 150 1 40 0 0.15 13"
-    assert DEFAULT_PATTERN.line == "PATTERN 200 2 25 30 0.2"  # flat bursts: five values, old firmware takes them
+    assert DEFAULT_PATTERN.line == "PATTERN 200 2 25 30 0.295"  # flat bursts: five values, old firmware takes them
     assert CLICK.short() == "click 40 ms (decay 13 ms) at 150 Hz, 0.15"
     assert CLICK.long() == "1 x 40 ms decaying click (decay 13 ms) at 150 Hz, amplitude 0.15 (40 ms in all)"
     from experiment.cue_link import parse_pattern
@@ -788,4 +788,4 @@ def test_a_session_sends_only_the_pattern_before_any_message(make_link):
     transport = FakeTransport()
     link = make_link(transport, pattern=DEFAULT_PATTERN)
     wait_until(lambda: link.connected)
-    assert transport.written == [b"PATTERN 200 2 25 30 0.2\n"]
+    assert transport.written == [b"PATTERN 200 2 25 30 0.295\n"]
